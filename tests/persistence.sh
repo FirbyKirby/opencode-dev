@@ -39,8 +39,8 @@ chmod 0644 "$fixture/projects/fixture.marker"
 run sh -ec '
     grep -qx "# existing settings" "$HOME/.ssh/config"
     test "$(stat -c %a "$HOME/.ssh/config")" = 600
-    grep -qx 'keep this home file' "$HOME/.config/opencode/fixture.marker"
-    grep -qx 'keep this project file' /workspace/fixture.marker
+    grep -qx "keep this home file" "$HOME/.config/opencode/fixture.marker"
+    grep -qx "keep this project file" /workspace/fixture.marker
     for marker in "$HOME/.config/opencode/fixture.marker" /workspace/fixture.marker; do
         test "$(stat -c %u:%g "$marker")" = "$(id -u):$(id -g)"
     done
@@ -112,16 +112,29 @@ test "$(cat "$manifest")" = '[["apt","--purge"]]'
 printf '%s\n' '[["apt","hello"]]' > "$manifest"
 skip=1 run sh -ec 'devtool sync; hello >/dev/null; test -f /var/lib/opencode-image/manifest/synced'
 
-# A later entry can fail after an earlier one installed. No success marker is
-# written, and a subsequent normal start must attempt reconciliation again.
+# A later entry can fail after an earlier one installed. Keep ONE container so
+# its writable layer shows the partial install, then restart it to prove that
+# the failure is reconciled rather than skipped.
+marker_added() { docker diff "$container" | grep -Fxq "A $marker"; }
 printf '%s\n' '[["apt","hello"],["uv-tool","nonexistent-opencode-fixture-package"]]' > "$manifest"
+container=$(docker create -e "PUID=$uid" -e "PGID=$gid" \
+    --mount "type=bind,src=$fixture/home,dst=/home/opencode" \
+    --mount "type=bind,src=$fixture/projects,dst=/workspace" "$image" \
+    sh -ec 'hello >/dev/null; test -f /var/lib/opencode-image/manifest/synced')
 for attempt in 1 2; do
-    if run true > "$fixture/partial-$attempt" 2>&1; then echo 'Partially failing manifest was accepted.' >&2; exit 1; fi
+    if docker start -a "$container" > "$fixture/partial-$attempt" 2>&1; then
+        echo 'Partially failing manifest was accepted.' >&2; exit 1
+    fi
     grep -q 'Tool restoration failed' "$fixture/partial-$attempt"
+    docker diff "$container" | grep -Fxq 'A /usr/bin/hello' \
+        || { echo 'Expected the first selection to be installed.' >&2; exit 1; }
+    if marker_added; then echo 'Partial failure wrote a success marker.' >&2; exit 1; fi
 done
-skip=1 run sh -ec 'test ! -e /var/lib/opencode-image/manifest/synced; dpkg-query -W hello >/dev/null'
 printf '%s\n' '[["apt","hello"]]' > "$manifest"
-run sh -ec 'hello >/dev/null; test -f /var/lib/opencode-image/manifest/synced'
+docker start -a "$container"
+marker_added || { echo 'Repaired manifest did not write a success marker.' >&2; exit 1; }
+docker rm -f "$container" >/dev/null
+container=
 
 # Unusable or aliased mounts fail before changing either mounted tree.
 mkdir "$fixture/same-source"
@@ -129,7 +142,7 @@ if run_paths "$fixture/same-source" "$fixture/same-source" true > "$fixture/same
 grep -q 'distinct host directories' "$fixture/same"
 mkdir "$fixture/wrong-home" "$fixture/wrong-projects"
 sudo chown 65534:65534 "$fixture/wrong-home" "$fixture/wrong-projects"
-chmod 0700 "$fixture/wrong-home" "$fixture/wrong-projects"
+sudo chmod 0700 "$fixture/wrong-home" "$fixture/wrong-projects"
 if run_paths "$fixture/wrong-home" "$fixture/projects" true > "$fixture/wrong-home.out" 2>&1; then echo 'Wrong-owner home was accepted.' >&2; exit 1; fi
 grep -q '/home/opencode is not writable' "$fixture/wrong-home.out"
 if run_paths "$fixture/home" "$fixture/wrong-projects" true > "$fixture/wrong-projects.out" 2>&1; then echo 'Wrong-owner workspace was accepted.' >&2; exit 1; fi
