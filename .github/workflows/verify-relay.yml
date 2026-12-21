@@ -21,7 +21,7 @@ jobs:
     if: >-
       (github.event_name == 'workflow_dispatch' && inputs.expose_disposable_fixture) ||
       (github.event_name == 'push' && github.repository == 'FirbyKirby/opencode-dev' &&
-       github.actor == 'FirbyKirby' && github.event.head_commit.message == 'Verify Phase 1 OpenTunnel continuity [approved]')
+       github.actor == 'FirbyKirby' && github.event.head_commit.message == 'Verify Phase 1 OpenTunnel continuity and CLI teardown [approved]')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -31,4 +31,17 @@ jobs:
       - name: Build the Phase 1 candidate
         run: docker build --platform linux/amd64 --tag opencode-relay:ci .
       - name: Verify remote pairing on an empty fixture
-        run: python3 tests/remote-pairing.py opencode-relay:ci
+        run: |
+          tools=$(mktemp -d)
+          trap 'rm -rf -- "$tools"' EXIT
+          cd "$tools"
+          base=https://github.com/anomalyco/opentunnel/releases/download/v0.7.0
+          archive=opentunnel-linux-x64.tar.gz
+          curl --fail --silent --show-error --location --proto '=https' "$base/$archive" -o "$archive"
+          curl --fail --silent --show-error --location --proto '=https' "$base/SHA256SUMS" -o SHA256SUMS
+          awk -v file="$archive" '$2 == file || $2 == "*" file { print $1 "  " file; n++ } END { if (n != 1) exit 1 }' SHA256SUMS > selected.sha256
+          sha256sum --check selected.sha256
+          tar -xzf "$archive" --no-same-owner
+          cli=$(find . -type f -name opentunnel -executable)
+          test -n "$cli"
+          python3 "$GITHUB_WORKSPACE/tests/remote-pairing.py" opencode-relay:ci "$tools/$cli"

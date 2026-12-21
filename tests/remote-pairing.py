@@ -107,27 +107,24 @@ def wait_online(local, password, phase, *, expected_url=None):
     raise TestFailure(f"{phase}: relay {state} before deadline")
 
 
-def delete_relay(home):
+def delete_relay(home, cli):
     identity = home / ".local/share/opentunnel/default"
-    metadata = next((p for p in (identity / "tunnel.json", identity / "pending.json") if p.is_file()), None)
-    if metadata is None:
+    if not any((identity / name).is_file() for name in ("tunnel.json", "pending.json")):
         return
-    tunnel_id = json.loads(metadata.read_text())["id"]
-    if not re.fullmatch(r"[a-z0-9-]+", tunnel_id):
-        raise TestFailure("Cannot validate the disposable tunnel ID for cleanup")
-    token = (identity / "token").read_text().strip()
-    if not token:
-        raise TestFailure("Disposable relay cleanup has no token")
-    status, _ = request(
-        f"https://opentunnel.xyz/api/tunnel/{tunnel_id}",
-        method="DELETE", headers={"Authorization": f"Bearer {token}"},
+    result = subprocess.run(
+        [cli, "delete", "--yes"], capture_output=True, timeout=40, check=False,
+        env={**os.environ, "HOME": str(home),
+             "XDG_DATA_HOME": str(home / ".local/share"),
+             "XDG_CONFIG_HOME": str(home / ".config"),
+             "XDG_STATE_HOME": str(home / ".local/state"),
+             "OPENTUNNEL_API": "https://opentunnel.xyz"},
     )
-    if status not in (204, 404):
-        raise TestFailure(f"Disposable relay deletion returned HTTP {status or 'unavailable'}")
-    print("Disposable relay deleted or already absent.", flush=True)
+    if result.returncode:
+        raise TestFailure(f"Official OpenTunnel CLI could not delete the disposable relay (exit {result.returncode})")
+    print("Disposable relay deleted using the official CLI.", flush=True)
 
 
-def run(image, fixture):
+def run(image, fixture, cli):
     home, projects = fixture / "home", fixture / "workspace"
     home.mkdir(mode=0o700)
     projects.mkdir(mode=0o700)
@@ -196,14 +193,14 @@ def run(image, fixture):
             if server:
                 docker("rm", "-f", server, what="Removing fixture container")
         finally:
-            delete_relay(home)
+            delete_relay(home, cli)
 
 
 def main():
-    if len(sys.argv) != 2 or os.environ.get("GITHUB_ACTIONS") != "true":
+    if len(sys.argv) != 3 or os.environ.get("GITHUB_ACTIONS") != "true":
         raise TestFailure("Use the explicitly approved hosted verification workflow")
     with tempfile.TemporaryDirectory(prefix="opencode-relay-") as temp:
-        run(sys.argv[1], Path(temp))
+        run(sys.argv[1], Path(temp), sys.argv[2])
 
 
 if __name__ == "__main__":
