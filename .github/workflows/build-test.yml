@@ -20,6 +20,7 @@ jobs:
           sh -n scripts/entrypoint.sh
           sh -n tests/smoke.sh
           sh -n tests/persistence.sh
+          sh -n tests/workflows.sh
       - name: Validate the Unraid template
         run: python3 tests/unraid-template.py
       - name: Build linux/amd64 image
@@ -28,3 +29,5 @@ jobs:
         run: sh tests/smoke.sh opencode-foundation:ci
       - name: Verify manifest restoration and recipes
         run: sh tests/persistence.sh opencode-foundation:ci
+      - name: Verify native builds, workflows, and rollback
+        run: sh tests/workflows.sh opencode-foundation:ci

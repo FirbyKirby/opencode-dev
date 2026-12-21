@@ -1,6 +1,6 @@
 # OpenCode on Debian
 
-> **Status:** Phase 2 persistence and template validation are in progress. See the [implementation plan](docs/PLAN.md). There is no published image yet.
+> **Status:** Phase 3 workflow validation and candidate publishing are in progress. See the [implementation plan](docs/PLAN.md) and [Unraid acceptance checklist](docs/ACCEPTANCE.md). There is no public stable release yet.
 
 A standalone Debian-based [OpenCode](https://opencode.ai/) container for developing multiple projects and syncing them with a personal GitHub account. It uses the official OpenCode release binary and adds the tools a development agent needs. No other OpenCode installation is required.
 

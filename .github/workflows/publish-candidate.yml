@@ -1,0 +1,82 @@
+name: Publish release candidate
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_tag:
+        description: Candidate tag to publish to GHCR (for example 2.6.6-rc1)
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Validate candidate tag
+        env:
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+        run: |
+          printf '%s' "$CANDIDATE_TAG" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+-rc[0-9]+$' \
+            || { echo 'Candidate tag must match X.Y.Z-rcN.' >&2; exit 1; }
+      - name: Check syntax and Unraid template
+        run: |
+          sh -n scripts/fetch-tools.sh
+          sh -n scripts/entrypoint.sh
+          sh -n tests/smoke.sh
+          sh -n tests/persistence.sh
+          sh -n tests/workflows.sh
+          python3 tests/unraid-template.py
+      - name: Build linux/amd64 candidate
+        run: docker build --platform linux/amd64 --tag opencode-candidate:tested .
+      - name: Run full CI verification suite
+        run: |
+          sh tests/smoke.sh opencode-candidate:tested
+          sh tests/persistence.sh opencode-candidate:tested
+          sh tests/workflows.sh opencode-candidate:tested
+      - name: Save tested image artifact
+        run: docker save opencode-candidate:tested | gzip -1 > candidate-image.tar.gz
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tested-candidate-image
+          path: candidate-image.tar.gz
+          retention-days: 1
+
+  publish:
+    needs: build-and-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-candidate-image
+      - name: Load and verify tested candidate
+        env:
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+        run: |
+          gzip -dc candidate-image.tar.gz | docker load
+          version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' opencode-candidate:tested)
+          expected_prefix="${CANDIDATE_TAG%%-rc*}"
+          test "$version" = "$expected_prefix" \
+            || { echo "Image version $version does not match candidate tag $CANDIDATE_TAG." >&2; exit 1; }
+      - name: Push candidate to GHCR
+        env:
+          CANDIDATE_TAG: ${{ inputs.candidate_tag }}
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          owner=$(printf '%s' "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          ref="ghcr.io/$owner/opencode-dev:$CANDIDATE_TAG"
+          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag opencode-candidate:tested "$ref"
+          docker push "$ref"
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$ref")
+          printf 'Published tested candidate: `%s`\n' "$digest" >> "$GITHUB_STEP_SUMMARY"

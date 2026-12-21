@@ -76,6 +76,7 @@ container=$(docker run -d -e "PUID=$uid" -e "PGID=$gid" \
     test ! -e "$HOME/.cache"
     test ! -e "$HOME/.cargo"
     test ! -e "$HOME/.rustup"
+    test ! -e "$HOME/go"
     touch /workspace/restored
     exec sleep infinity
 ')
@@ -145,6 +146,14 @@ sudo chown 65534:65534 "$fixture/wrong-home" "$fixture/wrong-projects"
 sudo chmod 0700 "$fixture/wrong-home" "$fixture/wrong-projects"
 if run_paths "$fixture/wrong-home" "$fixture/projects" true > "$fixture/wrong-home.out" 2>&1; then echo 'Wrong-owner home was accepted.' >&2; exit 1; fi
 grep -q '/home/opencode is not writable' "$fixture/wrong-home.out"
+test "$(sudo stat -c '%u:%g' "$fixture/wrong-home")" = '65534:65534'
 if run_paths "$fixture/home" "$fixture/wrong-projects" true > "$fixture/wrong-projects.out" 2>&1; then echo 'Wrong-owner workspace was accepted.' >&2; exit 1; fi
 grep -q '/workspace is not writable' "$fixture/wrong-projects.out"
+test "$(sudo stat -c '%u:%g' "$fixture/wrong-projects")" = '65534:65534'
+if docker run --rm -e "PUID=$uid" -e "PGID=$gid" \
+    --mount "type=bind,src=$fixture/home,dst=/home/opencode,readonly" \
+    --mount "type=bind,src=$fixture/projects,dst=/workspace" "$image" true > "$fixture/ro-home.out" 2>&1; then
+    echo 'Read-only home was accepted.' >&2; exit 1
+fi
+grep -q '/home/opencode is not writable' "$fixture/ro-home.out"
 echo 'Manifest restoration, recipes, markers, recovery, and mount preservation passed.'
