@@ -43,8 +43,8 @@ COPY --from=downloads /out/bin/ /usr/local/bin/
 COPY --from=downloads /out/node/ /opt/node/
 COPY --chmod=0755 scripts/entrypoint.sh /usr/local/bin/opencode-entrypoint
 COPY --chmod=0755 scripts/devtool.py /usr/local/bin/devtool
-RUN install -d /usr/local/share/opencode-image \
-    && cat /proc/sys/kernel/random/uuid > /usr/local/share/opencode-image/build-id
+RUN install -d /var/lib/opencode-image \
+    && cat /proc/sys/kernel/random/uuid > /var/lib/opencode-image/build-id
 
 ENV HOME=/home/opencode \
     SHELL=/bin/bash \

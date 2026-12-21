@@ -13,20 +13,36 @@ mkdir -m 0700 "$fixture/home" "$fixture/projects"
 uid=$(id -u)
 gid=$(id -g)
 
-run() {
+run_paths() {
+    home_source=$1 workspace_source=$2
+    shift 2
     docker run --rm -e "PUID=$uid" -e "PGID=$gid" \
         -e "OPENCODE_SKIP_TOOL_SYNC=${skip:-0}" \
-        --mount "type=bind,src=$fixture/home,dst=/home/opencode" \
-        --mount "type=bind,src=$fixture/projects,dst=/workspace" "$image" "$@"
+        --mount "type=bind,src=$home_source,dst=/home/opencode" \
+        --mount "type=bind,src=$workspace_source,dst=/workspace" "$image" "$@"
+}
+
+run() {
+    run_paths "$fixture/home" "$fixture/projects" "$@"
 }
 
 # Settings already on the share are not overwritten.
-mkdir -m 0700 "$fixture/home/.ssh"
+mkdir -m 0700 "$fixture/home/.ssh" "$fixture/home/.config/opencode"
 printf '%s\n' '# existing settings' > "$fixture/home/.ssh/config"
+printf '%s\n' 'keep this home file' > "$fixture/home/.config/opencode/fixture.marker"
+printf '%s\n' 'keep this project file' > "$fixture/projects/fixture.marker"
 chmod 0600 "$fixture/home/.ssh/config"
+chmod 0640 "$fixture/home/.config/opencode/fixture.marker"
+chmod 0644 "$fixture/projects/fixture.marker"
 run sh -ec '
     grep -qx "# existing settings" "$HOME/.ssh/config"
     test "$(stat -c %a "$HOME/.ssh/config")" = 600
+    for marker in "$HOME/.config/opencode/fixture.marker" /workspace/fixture.marker; do
+        grep -qx "keep this *" "$marker"
+        test "$(stat -c %u:%g "$marker")" = "$(id -u):$(id -g)"
+    done
+    test "$(stat -c %a "$HOME/.config/opencode/fixture.marker")" = 640
+    test "$(stat -c %a /workspace/fixture.marker)" = 644
     devtool add apt hello
     devtool add uv-tool ruff
     devtool add recipe go
@@ -92,4 +108,27 @@ skip=1 run sh -ec 'test ! -e /var/lib/opencode-image/manifest/synced; test ! -e 
 test "$(cat "$manifest")" = '[["apt","--purge"]]'
 printf '%s\n' '[["apt","hello"]]' > "$manifest"
 skip=1 run sh -ec 'devtool sync; hello >/dev/null; test -f /var/lib/opencode-image/manifest/synced'
-echo 'Manifest restoration, recipes, restart marker, and recovery passed.'
+
+# A later entry can fail after an earlier one installed. No success marker is
+# written, and a subsequent normal start must attempt reconciliation again.
+printf '%s\n' '[["apt","hello"],["uv-tool","nonexistent-opencode-fixture-package"]]' > "$manifest"
+for attempt in 1 2; do
+    if run true > "$fixture/partial-$attempt" 2>&1; then echo 'Partially failing manifest was accepted.' >&2; exit 1; fi
+    grep -q 'Tool restoration failed' "$fixture/partial-$attempt"
+done
+skip=1 run sh -ec 'test ! -e /var/lib/opencode-image/manifest/synced; dpkg-query -W hello >/dev/null'
+printf '%s\n' '[["apt","hello"]]' > "$manifest"
+run sh -ec 'hello >/dev/null; test -f /var/lib/opencode-image/manifest/synced'
+
+# Unusable or aliased mounts fail before changing either mounted tree.
+mkdir "$fixture/same-source"
+if run_paths "$fixture/same-source" "$fixture/same-source" true > "$fixture/same" 2>&1; then echo 'Aliased mounts were accepted.' >&2; exit 1; fi
+grep -q 'distinct host directories' "$fixture/same"
+mkdir "$fixture/wrong-home" "$fixture/wrong-projects"
+sudo chown 65534:65534 "$fixture/wrong-home" "$fixture/wrong-projects"
+chmod 0700 "$fixture/wrong-home" "$fixture/wrong-projects"
+if run_paths "$fixture/wrong-home" "$fixture/projects" true > "$fixture/wrong-home.out" 2>&1; then echo 'Wrong-owner home was accepted.' >&2; exit 1; fi
+grep -q '/home/opencode is not writable' "$fixture/wrong-home.out"
+if run_paths "$fixture/home" "$fixture/wrong-projects" true > "$fixture/wrong-projects.out" 2>&1; then echo 'Wrong-owner workspace was accepted.' >&2; exit 1; fi
+grep -q '/workspace is not writable' "$fixture/wrong-projects.out"
+echo 'Manifest restoration, recipes, markers, recovery, and mount preservation passed.'

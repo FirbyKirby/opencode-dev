@@ -17,7 +17,7 @@ HOME = Path('/home/opencode')
 MANIFEST = HOME / '.config/opencode-image/tools.json'
 STATE = Path('/var/lib/opencode-image/manifest')
 STAMP = STATE / 'synced'
-IDENTITY = Path('/usr/local/share/opencode-image/build-id')
+IDENTITY = Path('/var/lib/opencode-image/build-id')
 APT = ('/usr/bin/sudo', '-n', '/usr/bin/env', '-i', 'PATH=/usr/sbin:/usr/bin:/sbin:/bin',
        'DEBIAN_FRONTEND=noninteractive', '/usr/bin/apt-get')
 RECIPES = {
@@ -82,6 +82,11 @@ def atomic(path, data):
             file.flush()
             os.fsync(file.fileno())
             temporary.replace(path)
+            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
         finally:
             temporary.unlink(missing_ok=True)
 

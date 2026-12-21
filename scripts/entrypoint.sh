@@ -16,6 +16,8 @@ done
 for target in /home/opencode /workspace; do
     mountpoint -q -- "$target" || fail "Mount $target as a separate writable volume."
 done
+[ "$(stat -c '%d:%i' /home/opencode)" != "$(stat -c '%d:%i' /workspace)" ] \
+    || fail 'Mount distinct host directories at /home/opencode and /workspace.'
 
 if [ "$#" -ge 2 ] && { [ "$1" = opencode ] || [ "$1" = opencode2 ]; } && [ "$2" = serve ]; then
     managed=no
