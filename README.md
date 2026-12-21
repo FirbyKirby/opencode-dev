@@ -25,7 +25,7 @@ Unraid is the primary deployment and acceptance-test platform. The first release
 
 The development container mounts only its **own** appdata directory, not the general appdata share or host system paths. First startup initializes missing home settings without overwriting existing files. Generated tools and caches stay outside the home wherever configurable. `/workspace` is a parent folder, not itself a project: choose the project directory in OpenCode. Cross-project reads remain possible when needed.
 
-Keep the private home and backups out of Git. Remote pairing is opt-in; the implementation will verify that the tunnel and paired clients reconnect after recreation with a stable server password.
+Keep the private home and backups out of Git. The default standalone server requires `OPENCODE_PASSWORD` and does not attach an OpenTunnel. For testing OpenCode’s managed service, override the image command with `opencode serve --service --hostname 0.0.0.0 --port 4096` (keep the image entrypoint). Managed mode uses the password in its persisted service configuration, not `OPENCODE_PASSWORD`. Public relay pairing remains opt-in and requires a separate continuity test on an explicitly approved disposable deployment.
 
 ## Container-image development
 

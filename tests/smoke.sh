@@ -72,7 +72,7 @@ run_fixture bash -ec '
         test "$(git -C "/workspace/$repo" rev-parse --show-toplevel)" = "/workspace/$repo"
         git -C "/workspace/$repo" -c user.name=Smoke -c user.email=smoke@example.invalid \
             commit --allow-empty -qm "$repo fixture"
-        printf "{\"model\":\"opencode/%s\"}\n" "$repo" > "/workspace/$repo/opencode.json"
+        printf "{\"commands\":{\"smoke-%s\":{\"template\":\"Fixture only\"}}}\n" "$repo" > "/workspace/$repo/opencode.json"
     done
     python -m venv "$TMPDIR/pip-test"
     "$TMPDIR/pip-test/bin/python" -m pip --version
@@ -149,7 +149,8 @@ for repo in first second; do
     jq -e --arg dir "$directory" '.directory == $dir and .project.directory == $dir' \
         "$fixture/location-$repo.json" >/dev/null
     request --fail --user "opencode:$password" --get --data-urlencode "location[directory]=$directory" \
-        "http://$address/api/config" | jq -e --arg model "opencode/$repo" '.model == $model' >/dev/null
+        "http://$address/api/command" | jq -e --arg name "smoke-$repo" \
+        '[.[] | .name | select(startswith("smoke-"))] == [$name]' >/dev/null
 done
 first_id=$(jq -er '.project.id' "$fixture/location-first.json")
 second_id=$(jq -er '.project.id' "$fixture/location-second.json")
@@ -180,4 +181,36 @@ address=$(docker port "$server" 4096/tcp)
 wait_ready
 check_paths
 test ! -e "$fixture/home/.cache"
+
+# Exercise the upstream managed mode and pairing credential across a restart and
+# replacement, without opting in to the public relay on a shared CI runner.
+docker rm -f "$server" >/dev/null
+server=
+run_fixture opencode service set password "$password" >/dev/null
+start_managed() {
+    server=$(docker run -d --publish 127.0.0.1::4096 \
+        -e "PUID=$uid" -e "PGID=$gid" \
+        --mount "type=bind,src=$fixture/home,dst=/home/opencode" \
+        --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
+        "$image" opencode serve --service --hostname 0.0.0.0 --port 4096)
+    address=$(docker port "$server" 4096/tcp)
+    wait_ready
+}
+start_managed
+code=$(request --fail --user "opencode:$password" -X POST "http://$address/api/pair" | jq -er '.code')
+paired=$(request --fail -H 'Accept: application/json' "http://$address/auth/connect/$code" | jq -er '.token')
+unset code
+check_paired() {
+    status=$(request --user "opencode:$paired" -o /dev/null -w '%{http_code}' "http://$address/api/info")
+    if [ "$status" != 200 ]; then echo "Paired credential rejected (HTTP $status)." >&2; exit 1; fi
+}
+check_paired
+docker restart "$server" >/dev/null
+address=$(docker port "$server" 4096/tcp)
+wait_ready
+check_paired
+docker rm -f "$server" >/dev/null
+server=
+start_managed
+check_paired
 # Do not dump raw server logs or response bodies with secrets.
