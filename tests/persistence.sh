@@ -39,8 +39,9 @@ chmod 0644 "$fixture/projects/fixture.marker"
 run sh -ec '
     grep -qx "# existing settings" "$HOME/.ssh/config"
     test "$(stat -c %a "$HOME/.ssh/config")" = 600
+    grep -qx 'keep this home file' "$HOME/.config/opencode/fixture.marker"
+    grep -qx 'keep this project file' /workspace/fixture.marker
     for marker in "$HOME/.config/opencode/fixture.marker" /workspace/fixture.marker; do
-        grep -qx "keep this *" "$marker"
         test "$(stat -c %u:%g "$marker")" = "$(id -u):$(id -g)"
     done
     test "$(stat -c %a "$HOME/.config/opencode/fixture.marker")" = 640
