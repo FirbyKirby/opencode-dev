@@ -59,9 +59,15 @@ ENV HOME=/home/opencode \
     UV_PYTHON_BIN_DIR=/var/lib/opencode-image/bin \
     NPM_CONFIG_CACHE=/var/cache/opencode-image/npm
 
-RUN test "$(opencode --version)" = "$OPENCODE_VERSION" \
-    && test "$(opencode2 --version)" = "$OPENCODE_VERSION" \
-    && gh --version && uv --version && node --version && npm --version
+RUN set -eu; \
+    for command in opencode opencode2; do \
+        reported=$("$command" --version); \
+        case "$reported" in \
+            "$OPENCODE_VERSION"|"opencode v$OPENCODE_VERSION") printf '%s: %s\n' "$command" "$reported" ;; \
+            *) printf '%s reported unexpected version: %s\n' "$command" "$reported" >&2; exit 1 ;; \
+        esac; \
+    done; \
+    gh --version; uv --version; node --version; npm --version
 
 WORKDIR /home/opencode
 EXPOSE 4096
