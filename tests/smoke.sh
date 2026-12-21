@@ -150,7 +150,7 @@ for repo in first second; do
         "$fixture/location-$repo.json" >/dev/null
     request --fail --user "opencode:$password" --get --data-urlencode "location[directory]=$directory" \
         "http://$address/api/command" | jq -e --arg name "smoke-$repo" \
-        '[.[] | .name | select(startswith("smoke-"))] == [$name]' >/dev/null
+        '[.data[].name | select(startswith("smoke-"))] == [$name]' >/dev/null
 done
 first_id=$(jq -er '.project.id' "$fixture/location-first.json")
 second_id=$(jq -er '.project.id' "$fixture/location-second.json")
