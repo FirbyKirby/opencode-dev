@@ -52,6 +52,7 @@ container=$(docker run -d -e "PUID=$uid" -e "PGID=$gid" \
     go run "$TMPDIR/fixture.go"
     printf "fn main() {}\n" > "$TMPDIR/fixture.rs"
     rustup run stable rustc -o "$TMPDIR/fixture" "$TMPDIR/fixture.rs"
+    cargo --version
     "$TMPDIR/fixture"
     test ! -e "$HOME/.cache"
     test ! -e "$HOME/.cargo"
@@ -78,6 +79,7 @@ done
 test -f "$fixture/projects/restored"
 test "$(docker exec "$container" stat -c '%i %y' "$marker")" = "$before"
 docker exec --user "$uid:$gid" "$container" devtool remove apt hello
+if docker exec --user "$uid:$gid" "$container" devtool list | grep -Fxq 'apt hello'; then exit 1; fi
 docker exec --user "$uid:$gid" "$container" /usr/bin/hello >/dev/null
 docker rm -f "$container" >/dev/null
 container=

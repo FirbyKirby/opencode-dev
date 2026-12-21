@@ -116,6 +116,7 @@ def install(entries):
         call(*APT, 'install', '-y', '--no-install-recommends', '--', *names, quiet=True)
         call('/usr/bin/dpkg-query', '-W', '-f=${Package} ${Version}\n', '--', *names)
     if recipes & {'rust', 'tauri'}:
+        call('/usr/bin/rustup', 'set', 'profile', 'minimal', quiet=True)
         call('/usr/bin/rustup', 'default', 'stable', quiet=True)
         call('/usr/bin/rustup', 'run', 'stable', 'rustc', '--version')
     if 'go' in recipes:
