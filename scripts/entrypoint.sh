@@ -48,7 +48,9 @@ fi
 # Exact, image-owned directories only. Never chown files under either mount.
 install -d -m 0700 -o "$uid" -g "$gid" \
     /var/cache/opencode-image /run/opencode-image /var/tmp/opencode-image \
-    /var/lib/opencode-image/bin /var/lib/opencode-image/uv-tools /var/lib/opencode-image/uv-python
+    /var/lib/opencode-image/bin /var/lib/opencode-image/uv-tools /var/lib/opencode-image/uv-python \
+    /var/lib/opencode-image/manifest /var/lib/opencode-image/go /var/lib/opencode-image/cargo \
+    /var/lib/opencode-image/rustup
 
 for target in /home/opencode /workspace; do
     gosu opencode test -w "$target" && gosu opencode test -x "$target" \
@@ -57,4 +59,11 @@ done
 
 gosu opencode sh -eu -c 'umask 077; mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.local/state" "$HOME/.ssh"'
 cd /home/opencode
-exec gosu opencode /usr/bin/env "PATH=/opt/node/bin:/usr/local/bin:$PATH:$UV_TOOL_BIN_DIR" "$@"
+runtime_path="/opt/node/bin:/usr/local/bin:$PATH:$UV_TOOL_BIN_DIR"
+case "${OPENCODE_SKIP_TOOL_SYNC:-0}" in
+    0) gosu opencode /usr/bin/env "PATH=$runtime_path" /usr/local/bin/devtool sync --if-changed \
+        || fail 'Tool restoration failed. Set OPENCODE_SKIP_TOOL_SYNC=1 to start in recovery mode.' ;;
+    1) printf '%s\n' 'OpenCode container: skipping manifest restoration (recovery mode).' >&2 ;;
+    *) fail 'OPENCODE_SKIP_TOOL_SYNC must be 0 or 1.' ;;
+esac
+exec gosu opencode /usr/bin/env "PATH=$runtime_path" "$@"

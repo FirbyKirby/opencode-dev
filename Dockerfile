@@ -42,6 +42,9 @@ RUN apt-get update \
 COPY --from=downloads /out/bin/ /usr/local/bin/
 COPY --from=downloads /out/node/ /opt/node/
 COPY --chmod=0755 scripts/entrypoint.sh /usr/local/bin/opencode-entrypoint
+COPY --chmod=0755 scripts/devtool.py /usr/local/bin/devtool
+RUN install -d /usr/local/share/opencode-image \
+    && cat /proc/sys/kernel/random/uuid > /usr/local/share/opencode-image/build-id
 
 ENV HOME=/home/opencode \
     SHELL=/bin/bash \
@@ -57,7 +60,12 @@ ENV HOME=/home/opencode \
     UV_TOOL_BIN_DIR=/var/lib/opencode-image/bin \
     UV_PYTHON_INSTALL_DIR=/var/lib/opencode-image/uv-python \
     UV_PYTHON_BIN_DIR=/var/lib/opencode-image/bin \
-    NPM_CONFIG_CACHE=/var/cache/opencode-image/npm
+    NPM_CONFIG_CACHE=/var/cache/opencode-image/npm \
+    GOPATH=/var/lib/opencode-image/go \
+    GOCACHE=/var/cache/opencode-image/go \
+    GOTOOLCHAIN=auto \
+    CARGO_HOME=/var/lib/opencode-image/cargo \
+    RUSTUP_HOME=/var/lib/opencode-image/rustup
 
 RUN set -eu; \
     for command in opencode opencode2; do \

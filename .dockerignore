@@ -3,3 +3,4 @@
 !scripts/
 !scripts/fetch-tools.sh
 !scripts/entrypoint.sh
+!scripts/devtool.py

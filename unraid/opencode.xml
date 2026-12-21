@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Container version="2">
+  <Name>opencode</Name>
+  <Repository>ghcr.io/firbykirby/opencode-dev:latest</Repository>
+  <Registry>https://github.com/FirbyKirby/opencode-dev/pkgs/container/opencode-dev</Registry>
+  <Network>bridge</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Project>https://github.com/FirbyKirby/opencode-dev</Project>
+  <Overview>OpenCode on Debian. Set a unique password and choose your projects directory. You can change the name, ports, and host paths in Unraid.</Overview>
+  <Category>Tools:</Category>
+  <WebUI>http://[IP]:[PORT:4096]/</WebUI>
+  <Config Name="Web UI Port" Target="4096" Default="4096" Mode="tcp" Type="Port" Display="always" Required="true" Mask="false" Description="Host port for the authenticated OpenCode web interface.">4096</Config>
+  <Config Name="Private OpenCode Home" Target="/home/opencode" Default="/mnt/user/appdata/opencode" Mode="rw" Type="Path" Display="always" Required="true" Mask="false" Description="Dedicated appdata directory. Contains credentials, settings, and sessions; do not share with another instance.">/mnt/user/appdata/opencode</Config>
+  <Config Name="Workspace" Target="/workspace" Default="" Mode="rw" Type="Path" Display="always" Required="true" Mask="false" Description="Choose the host folder containing your project directories."></Config>
+  <Config Name="User ID" Target="PUID" Default="99" Mode="" Type="Variable" Display="advanced" Required="true" Mask="false" Description="UID that owns or can write both mounted directories.">99</Config>
+  <Config Name="Group ID" Target="PGID" Default="100" Mode="" Type="Variable" Display="advanced" Required="true" Mask="false" Description="GID matching the selected mount permissions.">100</Config>
+  <Config Name="Server Password" Target="OPENCODE_PASSWORD" Default="" Mode="" Type="Variable" Display="always" Required="true" Mask="true" Description="Set a stable, unique password. The username is opencode."></Config>
+</Container>
