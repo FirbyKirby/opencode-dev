@@ -27,7 +27,9 @@ run() {
 }
 
 # Settings already on the share are not overwritten.
-mkdir -m 0700 "$fixture/home/.ssh" "$fixture/home/.config/opencode"
+mkdir -m 0700 "$fixture/home/.ssh"
+mkdir -p "$fixture/home/.config/opencode"
+chmod 0700 "$fixture/home/.config"
 printf '%s\n' '# existing settings' > "$fixture/home/.ssh/config"
 printf '%s\n' 'keep this home file' > "$fixture/home/.config/opencode/fixture.marker"
 printf '%s\n' 'keep this project file' > "$fixture/projects/fixture.marker"
