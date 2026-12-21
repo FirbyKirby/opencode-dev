@@ -1,6 +1,6 @@
 # OpenCode on Debian
 
-> **Status:** Phase 1 foundation is under development. See the [implementation plan](docs/PLAN.md). There is no published image yet.
+> **Status:** Phase 2 persistence and template validation are in progress. See the [implementation plan](docs/PLAN.md). There is no published image yet.
 
 A standalone Debian-based [OpenCode](https://opencode.ai/) container for developing multiple projects and syncing them with a personal GitHub account. It uses the official OpenCode release binary and adds the tools a development agent needs. No other OpenCode installation is required.
 
@@ -12,11 +12,11 @@ A standalone Debian-based [OpenCode](https://opencode.ai/) container for develop
 - GCC, G++, Make, `pkg-config`, CMake, and Ninja, with development headers for Python, OpenSSL, zlib, and libffi.
 - A non-root OpenCode user with configurable UID/GID and container-local sudo.
 
-Go, Rust, and Tauri are supported on demand, not preinstalled. Install tools for a single container, or use the manifest helper to restore selected tools after recreation. Manifests restore currently available versions; they do not promise identical versions or a preserved OS. Keep project dependencies and version declarations in each repository.
+Go, Rust, and Tauri are supported on demand, not preinstalled. Install tools for a single container, or use the manifest helper to restore selected tools after recreation. Manifests restore currently available versions; they do not promise identical versions or a preserved OS. Keep project dependencies and version declarations in each repository. See [tool persistence and recovery](docs/TOOLS.md) for `devtool` commands and opt-in recipes.
 
 ## Unraid deployment
 
-Unraid is the primary deployment and acceptance-test platform. The first release will include a native Docker template named **OpenCode** with exactly two required persistent mounts. The container name, host port, and host paths are editable; if you already run another instance, choose a unique name, a free port, and a separate appdata directory. Add further mounts manually only if you need them; none are predefined in the template.
+Unraid is the primary deployment and acceptance-test platform. The [OpenCode Docker template](unraid/opencode.xml) defines exactly two required persistent mounts. See the [Unraid installation guide](docs/UNRAID.md) for setup once an image is published. The container name, host port, and host paths are editable; if you already run another instance, choose a unique name, a free port, and a separate appdata directory. Add further mounts manually only if you need them; none are predefined in the template.
 
 | Container path | What it holds | Example Unraid source for a fresh install |
 | --- | --- | --- |

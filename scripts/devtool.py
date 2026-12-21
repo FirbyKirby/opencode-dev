@@ -7,6 +7,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import sys
 import tempfile
@@ -46,7 +47,10 @@ def validate(kind, name):
 
 def load():
     try:
-        with MANIFEST.open('rb') as file:
+        descriptor = os.open(MANIFEST, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(descriptor, 'rb') as file:
+            if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
+                raise Invalid('Manifest must be a regular file.')
             raw = file.read(LIMIT + 1)
     except FileNotFoundError:
         return []
@@ -87,8 +91,9 @@ def encode(entries):
 
 
 def call(*args, quiet=False):
-    # Do not discard redirection controls or interpret package names as shell text.
-    return subprocess.run(args, check=True, cwd=HOME, stdout=subprocess.DEVNULL if quiet else None)
+    # Use argv, not shell expansion. Suppress raw output from user-configurable sources.
+    stream = subprocess.DEVNULL if quiet else None
+    subprocess.run(args, check=True, cwd=HOME, stdout=stream, stderr=stream)
 
 
 def install(entries):
@@ -98,8 +103,17 @@ def install(entries):
         packages.update(RECIPES[recipe])
     if packages:
         names = sorted(packages)
-        call(*APT, 'update')
-        call(*APT, 'install', '-y', '--no-install-recommends', '--', *names)
+        call(*APT, 'update', quiet=True)
+        # apt-get can interpret an unknown package containing a dot as a pattern.
+        # Confirm an exact binary package exists before passing the selection to it.
+        for name in names:
+            result = subprocess.run(
+                ('/usr/bin/apt-cache', 'show', '--no-all-versions', '--', name),
+                cwd=HOME, capture_output=True, text=True, check=False,
+            )
+            if result.returncode or f'Package: {name}' not in result.stdout.splitlines():
+                raise Invalid(f'APT package not available by exact name: {name}.')
+        call(*APT, 'install', '-y', '--no-install-recommends', '--', *names, quiet=True)
         call('/usr/bin/dpkg-query', '-W', '-f=${Package} ${Version}\n', '--', *names)
     if recipes & {'rust', 'tauri'}:
         call('/usr/bin/rustup', 'default', 'stable', quiet=True)
@@ -108,7 +122,8 @@ def install(entries):
         call('/usr/bin/go', 'version')
     tools = [name for kind, name in entries if kind == 'uv-tool']
     for name in tools:
-        call('/usr/local/bin/uv', '--no-config', 'tool', 'install', '--upgrade', '--', name)
+        print(f'Installing Python CLI {name}.', flush=True)
+        call('/usr/local/bin/uv', '--no-config', 'tool', 'install', '--upgrade', '--', name, quiet=True)
     if tools:
         call('/usr/local/bin/uv', '--no-config', 'tool', 'list')
 

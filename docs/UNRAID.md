@@ -1,0 +1,17 @@
+# Installing OpenCode on Unraid
+
+The [Docker template](../unraid/opencode.xml) is designed for a standalone OpenCode installation. The GHCR image in the template is the planned release address; it is not a published image yet. For acceptance testing, use a separately approved candidate image reference and dedicated test folders. Do not change a working installation to try the candidate.
+
+## Install without Community Applications
+
+1. Download `unraid/opencode.xml` from the project repository. On Unraid, save the XML as `my-opencode.xml` in `/boot/config/plugins/dockerMan/templates-user/` (use a different filename if it already exists). This is a manual operator step; do not overwrite an existing template.
+2. In Unraid’s **Docker** tab, choose **Add Container** and select the OpenCode user template. Check that the **Repository** points to a published image you intend to run. Pin a tested revision if you prefer to control updates.
+3. Set **Private OpenCode Home** to a dedicated appdata directory and **Workspace** to the parent directory of your project repositories. Those are the only two path mappings. Leave broad appdata, system directories, and the Docker socket unmapped.
+4. Choose a unique **Server Password** and keep it stable across recreations. Set the host **Web UI Port**, and set **User ID** and **Group ID** to an identity that can write to both directories. The example uses `99:100`; match your filesystem rather than recursively changing ownership on the host. If an existing container uses the same name, port, or appdata, choose distinct values for this installation.
+5. Apply the template. Use the **WebUI** entry to connect with username `opencode`. Keep the service on a trusted network. The template does not enable public remote access.
+
+When using a template variable for the password, treat Unraid template configuration and backups as sensitive. Do not publish a populated template. Keep the private home out of Git. For upgrades or rollback, back up the private home while OpenCode is stopped; the most recent database may not be readable by an older image.
+
+If startup reports a bad tool manifest, add a temporary Unraid variable `OPENCODE_SKIP_TOOL_SYNC=1` and recreate. Repair the selections as described in [Tool persistence](TOOLS.md), then remove the variable and recreate again. Do not use recovery mode as the normal deployment setting.
+
+CI validates the XML structure and mount contract. An actual import and deployment through the Unraid UI remains a separate, authorized acceptance test.
