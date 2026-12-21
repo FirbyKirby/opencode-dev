@@ -24,7 +24,9 @@ base="https://github.com/anomalyco/opencode/releases/download/v$opencode_version
 fetch "$base/$archive" "$archive"
 fetch "$base/SHA256SUMS" opencode.sums
 verify "$archive" opencode.sums
-tar -xzf "$archive" -C opencode
+tar -xzf "$archive" --no-same-owner -C opencode -- opencode
+[ ! -L opencode/opencode ] && [ -f opencode/opencode ] && [ -x opencode/opencode ] \
+    || { echo 'OpenCode archive member is not a regular executable.' >&2; exit 1; }
 install -m 0755 opencode/opencode /out/bin/opencode
 
 stem="gh_${gh_version}_linux_amd64"

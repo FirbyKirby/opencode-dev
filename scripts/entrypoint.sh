@@ -1,6 +1,9 @@
 #!/bin/sh
 set -eu
 
+# Initialization runs as root, including on restarts. Only use trusted paths.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+
 fail() { printf 'OpenCode container: %s\n' "$*" >&2; exit 1; }
 
 uid=${PUID:-1000}
@@ -14,8 +17,15 @@ for target in /home/opencode /workspace; do
     mountpoint -q -- "$target" || fail "Mount $target as a separate writable volume."
 done
 
-if [ "$#" -ge 2 ] && [ "$1" = opencode ] && [ "$2" = serve ]; then
-    [ -n "${OPENCODE_PASSWORD:-}" ] || fail 'Set OPENCODE_PASSWORD before starting the server.'
+if [ "$#" -ge 2 ] && { [ "$1" = opencode ] || [ "$1" = opencode2 ]; } && [ "$2" = serve ]; then
+    managed=no
+    for arg in "$@"; do
+        if [ "$arg" = --service ]; then managed=yes; fi
+    done
+    # Upstream's managed mode uses its own persisted service credential.
+    if [ "$managed" = no ]; then
+        [ -n "${OPENCODE_PASSWORD:-}" ] || fail 'Set OPENCODE_PASSWORD before starting the server.'
+    fi
 fi
 
 uid_owner=$(getent passwd "$uid" | cut -d: -f1)
@@ -38,7 +48,7 @@ fi
 # Exact, image-owned directories only. Never chown files under either mount.
 install -d -m 0700 -o "$uid" -g "$gid" \
     /var/cache/opencode-image /run/opencode-image /var/tmp/opencode-image \
-    /var/lib/opencode-image /var/lib/opencode-image/bin
+    /var/lib/opencode-image/bin /var/lib/opencode-image/uv-tools /var/lib/opencode-image/uv-python
 
 for target in /home/opencode /workspace; do
     gosu opencode test -w "$target" && gosu opencode test -x "$target" \
@@ -47,4 +57,4 @@ done
 
 gosu opencode sh -eu -c 'umask 077; mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.local/state" "$HOME/.ssh"'
 cd /home/opencode
-exec gosu opencode "$@"
+exec gosu opencode /usr/bin/env "PATH=/opt/node/bin:/usr/local/bin:$PATH:$UV_TOOL_BIN_DIR" "$@"

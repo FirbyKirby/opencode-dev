@@ -32,6 +32,13 @@ if docker run --rm --mount "type=bind,src=$fixture/home,dst=/home/opencode" "$im
     echo 'Startup unexpectedly accepted a missing workspace mount.' >&2; exit 1
 fi
 grep -q 'Mount /workspace' "$fixture/missing-workspace"
+if docker run --rm -e "PUID=$uid" -e "PGID=$gid" \
+    --mount "type=bind,src=$fixture/home,dst=/home/opencode" \
+    --mount "type=bind,src=$fixture/workspace,dst=/workspace,readonly" \
+    "$image" true > "$fixture/readonly-workspace" 2>&1; then
+    echo 'Startup unexpectedly accepted a read-only workspace.' >&2; exit 1
+fi
+grep -q '/workspace is not writable' "$fixture/readonly-workspace"
 if run_fixture opencode serve > "$fixture/missing-password" 2>&1; then
     echo 'Startup unexpectedly accepted a missing server password.' >&2; exit 1
 fi
@@ -47,13 +54,25 @@ run_fixture bash -ec '
         ip ss dig lsof strace make gcc g++ pkg-config cmake ninja python python3 pip uv uvx node npm npx; do
         command -v "$tool" >/dev/null || { echo "Missing $tool" >&2; exit 1; }
     done
-    ! command -v docker
+    for tool in docker dockerd docker-compose docker-buildx; do
+        if command -v "$tool" >/dev/null; then echo "Unexpected Docker tool: $tool" >&2; exit 1; fi
+    done
+    for dir in /usr/local/lib/docker/cli-plugins /usr/local/libexec/docker/cli-plugins \
+        /usr/lib/docker/cli-plugins /usr/libexec/docker/cli-plugins "$HOME/.docker/cli-plugins"; do
+        test ! -e "$dir/docker-compose"
+        test ! -e "$dir/docker-buildx"
+    done
+    test ! -e /var/run/docker.sock
+    case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) ;; *) exit 1 ;; esac
     sudo -n true
     touch /workspace/owned-by-runtime-user
     git init -q /workspace/first
     git init -q /workspace/second
     for repo in first second; do
         test "$(git -C "/workspace/$repo" rev-parse --show-toplevel)" = "/workspace/$repo"
+        git -C "/workspace/$repo" -c user.name=Smoke -c user.email=smoke@example.invalid \
+            commit --allow-empty -qm "$repo fixture"
+        printf "{\"model\":\"opencode/%s\"}\n" "$repo" > "/workspace/$repo/opencode.json"
     done
     python -m venv "$TMPDIR/pip-test"
     "$TMPDIR/pip-test/bin/python" -m pip --version
@@ -73,25 +92,92 @@ run_fixture bash -ec '
 test "$(stat -c %u:%g "$fixture/workspace/owned-by-runtime-user")" = "$uid:$gid"
 test ! -e "$fixture/home/.cache"
 
+run_fixture sh -ec '
+    output=$(ldd /usr/local/bin/opencode)
+    printf "%s\n" "$output" | grep "libc.so.6"
+    if printf "%s\n" "$output" | grep -q "not found"; then
+        printf "%s\n" "$output" >&2
+        exit 1
+    fi
+'
+version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
+upstream="ghcr.io/anomalyco/opencode:$version"
+docker pull --platform linux/amd64 "$upstream"
+for cmd in opencode opencode2; do
+    expected=$(docker run --rm --entrypoint "$cmd" "$upstream" --version)
+    actual=$(run_fixture "$cmd" --version)
+    test "$expected" = "$actual"
+done
+docker run --rm --entrypoint sh "$upstream" -ec 'for tool in sh apk grep find tar; do command -v "$tool"; done'
+run_fixture sh -ec 'for tool in sh apt-get grep find tar rg; do command -v "$tool"; done'
+
 password=$(head -c 24 /dev/urandom | od -An -tx1 | tr -d ' \n')
 server=$(docker run -d --publish 127.0.0.1::4096 \
     -e "PUID=$uid" -e "PGID=$gid" -e "OPENCODE_PASSWORD=$password" \
     --mount "type=bind,src=$fixture/home,dst=/home/opencode" \
     --mount "type=bind,src=$fixture/workspace,dst=/workspace" "$image")
 address=$(docker port "$server" 4096/tcp)
-ready=no
-for attempt in $(seq 1 45); do
-    if curl -fsS --user "opencode:$password" "http://$address/api/info" >/dev/null 2>&1; then
-        ready=yes
-        break
-    fi
-    if [ "$(docker inspect --format '{{.State.Running}}' "$server")" != true ]; then break; fi
-    sleep 1
-done
-if [ "$ready" != yes ]; then
+request() { curl --silent --show-error --connect-timeout 1 --max-time 3 "$@"; }
+
+wait_ready() {
+    for attempt in $(seq 1 15); do
+        status=$(request --user "opencode:$password" -o "$fixture/info.json" -w '%{http_code}' \
+            "http://$address/api/info" 2>/dev/null) || status=failed
+        if [ "$status" = 200 ] && jq -e --arg version "$version" \
+            '.version == $version and (.pid | type == "number") and (.urls | type == "array")' \
+            "$fixture/info.json" >/dev/null; then return 0; fi
+        if [ "$(docker inspect --format '{{.State.Running}}' "$server")" != true ]; then break; fi
+        sleep 1
+    done
+    printf 'Server readiness failed (last HTTP result: %s).\n' "$status" >&2
     docker inspect --format 'Server state: {{.State.Status}} (exit {{.State.ExitCode}})' "$server" >&2
+    return 1
+}
+
+expect_denied() {
+    status=$(request -o /dev/null -w '%{http_code}' "$@" "http://$address/api/info")
+    case "$status" in 401|403) ;; *) echo "Unexpected unauthenticated status: $status" >&2; exit 1 ;; esac
+}
+
+wait_ready
+expect_denied
+expect_denied --user opencode:wrong-test-password
+for repo in first second; do
+    directory="/workspace/$repo"
+    request --fail --user "opencode:$password" --get --data-urlencode "location[directory]=$directory" \
+        "http://$address/api/location" > "$fixture/location-$repo.json"
+    jq -e --arg dir "$directory" '.directory == $dir and .project.directory == $dir' \
+        "$fixture/location-$repo.json" >/dev/null
+    request --fail --user "opencode:$password" --get --data-urlencode "location[directory]=$directory" \
+        "http://$address/api/config" | jq -e --arg model "opencode/$repo" '.model == $model' >/dev/null
+done
+first_id=$(jq -er '.project.id' "$fixture/location-first.json")
+second_id=$(jq -er '.project.id' "$fixture/location-second.json")
+test "$first_id" != "$second_id"
+
+# The root exec environment excludes user tool shims; the server process includes them.
+check_paths() {
+    docker exec "$server" sh -ec 'case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) exit 1 ;; esac'
+    pid=$(jq -er '.pid' "$fixture/info.json")
+    docker exec --user "$uid:$gid" "$server" sh -ec '
+        tr "\000" "\n" < "/proc/$1/environ" | grep -q "^PATH=.*:$UV_TOOL_BIN_DIR$"
+    ' sh "$pid"
+}
+check_paths
+
+# Use a PTY and require the TUI to enter its alternate screen and stay alive.
+tui_status=0
+sleep 9 | TERM=xterm-256color timeout --kill-after=2s 8s script -qec \
+    "docker exec -it --user $uid:$gid -e TERM=xterm-256color $server opencode --server http://127.0.0.1:4096 /workspace/first" \
+    /dev/null > "$fixture/tui.out" 2>&1 || tui_status=$?
+if [ "$tui_status" -ne 124 ] || ! grep -Fq "$(printf '\033')[?1049h" "$fixture/tui.out"; then
+    echo "OpenCode TUI did not stay on its alternate screen (status $tui_status)." >&2
     exit 1
 fi
-unauthenticated=$(curl -sS -o /dev/null -w '%{http_code}' "http://$address/api/info")
-case "$unauthenticated" in 401|403) ;; *) echo "Unexpected unauthenticated status: $unauthenticated" >&2; exit 1 ;; esac
-# Do not dump server logs: OpenCode can print the startup password.
+
+docker restart "$server" >/dev/null
+address=$(docker port "$server" 4096/tcp)
+wait_ready
+check_paths
+test ! -e "$fixture/home/.cache"
+# Do not dump raw server logs or response bodies with secrets.
