@@ -177,7 +177,9 @@ tui_status=0
 sleep 9 | TERM=xterm-256color timeout --kill-after=2s 8s script -qec \
     "docker exec -it --user $uid:$gid -e TERM=xterm-256color $server opencode --server http://127.0.0.1:4096 /workspace/first" \
     /dev/null > "$fixture/tui.out" 2>&1 || tui_status=$?
-if [ "$tui_status" -ne 124 ] || ! grep -Fq "$(printf '\033')[?1049h" "$fixture/tui.out"; then
+# `script` may require timeout's SIGKILL fallback to bring the PTY down.
+if { [ "$tui_status" -ne 124 ] && [ "$tui_status" -ne 137 ]; } \
+    || ! grep -Fq "$(printf '\033')[?1049h" "$fixture/tui.out"; then
     echo "OpenCode TUI did not stay on its alternate screen (status $tui_status)." >&2
     exit 1
 fi
