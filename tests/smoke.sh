@@ -149,12 +149,18 @@ for repo in first second; do
     jq -e --arg dir "$directory" '.directory == $dir and .project.directory == $dir' \
         "$fixture/location-$repo.json" >/dev/null
     request --fail --user "opencode:$password" --get --data-urlencode "location[directory]=$directory" \
-        "http://$address/api/command" | jq -e --arg name "smoke-$repo" \
-        '[.data[].name | select(startswith("smoke-"))] == [$name]' >/dev/null
+        "http://$address/api/config" > "$fixture/config-$repo.json"
+    if ! jq -e --arg path "$directory/opencode.json" --arg name "smoke-$repo" \
+        'any(.[]; .path == $path and .info.commands[$name].template == "Fixture only")' \
+        "$fixture/config-$repo.json" >/dev/null; then
+        echo "OpenCode did not return the expected configuration for $repo." >&2
+        exit 1
+    fi
 done
 first_id=$(jq -er '.project.id' "$fixture/location-first.json")
 second_id=$(jq -er '.project.id' "$fixture/location-second.json")
-test "$first_id" != "$second_id"
+test "$first_id" != "$second_id" || { echo 'Sibling project IDs were not distinct.' >&2; exit 1; }
+echo 'Sibling project selection and configuration passed.'
 
 # The root exec environment excludes user tool shims; the server process includes them.
 check_paths() {
@@ -162,7 +168,7 @@ check_paths() {
     pid=$(jq -er '.pid' "$fixture/info.json")
     docker exec --user "$uid:$gid" "$server" sh -ec '
         tr "\000" "\n" < "/proc/$1/environ" | grep -q "^PATH=.*:$UV_TOOL_BIN_DIR$"
-    ' sh "$pid"
+    ' sh "$pid" || { echo 'Server process PATH missing the generated-tool directory.' >&2; exit 1; }
 }
 check_paths
 
