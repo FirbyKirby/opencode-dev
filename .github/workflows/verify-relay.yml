@@ -8,20 +8,14 @@ on:
         required: true
         type: boolean
         default: false
-  push:
-    branches: [phase-1-foundation]
 
 permissions:
   contents: read
 
 jobs:
   relay:
-    # The exact push marker is for the owner-approved Phase 1 verification only.
     # Ordinary pushes and PRs never open a public relay.
-    if: >-
-      (github.event_name == 'workflow_dispatch' && inputs.expose_disposable_fixture) ||
-      (github.event_name == 'push' && github.repository == 'FirbyKirby/opencode-dev' &&
-       github.actor == 'FirbyKirby' && github.event.head_commit.message == 'Verify Phase 1 OpenTunnel continuity and CLI teardown [approved]')
+    if: github.event_name == 'workflow_dispatch' && inputs.expose_disposable_fixture
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
