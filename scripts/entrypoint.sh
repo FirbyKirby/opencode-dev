@@ -1,0 +1,50 @@
+#!/bin/sh
+set -eu
+
+fail() { printf 'OpenCode container: %s\n' "$*" >&2; exit 1; }
+
+uid=${PUID:-1000}
+gid=${PGID:-1000}
+for id_value in "$uid" "$gid"; do
+    case "$id_value" in ''|0*|*[!0-9]*) fail 'PUID and PGID must be positive integers without leading zeros.' ;; esac
+    [ "$id_value" -le 2147483647 ] 2>/dev/null || fail 'PUID and PGID are out of range.'
+done
+
+for target in /home/opencode /workspace; do
+    mountpoint -q -- "$target" || fail "Mount $target as a separate writable volume."
+done
+
+if [ "$#" -ge 2 ] && [ "$1" = opencode ] && [ "$2" = serve ]; then
+    [ -n "${OPENCODE_PASSWORD:-}" ] || fail 'Set OPENCODE_PASSWORD before starting the server.'
+fi
+
+uid_owner=$(getent passwd "$uid" | cut -d: -f1)
+[ -z "$uid_owner" ] || [ "$uid_owner" = opencode ] || fail "PUID $uid belongs to $uid_owner in this image."
+
+if ! getent group "$gid" >/dev/null; then
+    groupadd --gid "$gid" "opencode-gid-$gid"
+fi
+
+if [ "$(id -u opencode)" != "$uid" ] || [ "$(id -g opencode)" != "$gid" ]; then
+    # usermod can update ownership under the passwd home. Point it at a
+    # container-local directory during the change, never the mounted home.
+    account_home=$(mktemp -d /run/opencode-account.XXXXXX)
+    usermod --home "$account_home" opencode
+    usermod --uid "$uid" --gid "$gid" opencode
+    usermod --home /home/opencode opencode
+    rmdir "$account_home"
+fi
+
+# Exact, image-owned directories only. Never chown files under either mount.
+install -d -m 0700 -o "$uid" -g "$gid" \
+    /var/cache/opencode-image /run/opencode-image /var/tmp/opencode-image \
+    /var/lib/opencode-image /var/lib/opencode-image/bin
+
+for target in /home/opencode /workspace; do
+    gosu opencode test -w "$target" && gosu opencode test -x "$target" \
+        || fail "$target is not writable and searchable by $uid:$gid. Check the host mount's ownership and permissions."
+done
+
+gosu opencode sh -eu -c 'umask 077; mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.local/state" "$HOME/.ssh"'
+cd /home/opencode
+exec gosu opencode "$@"

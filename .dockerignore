@@ -1,0 +1,5 @@
+**
+!Dockerfile
+!scripts/
+!scripts/fetch-tools.sh
+!scripts/entrypoint.sh

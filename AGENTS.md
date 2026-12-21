@@ -1,0 +1,23 @@
+# AGENTS.md
+
+## Mission and scope
+
+Build a maintainable, single-user Debian/glibc OpenCode development image for multiple GitHub projects. Read `README.md` and `docs/PLAN.md` before changing the design or implementation. The plan records settled decisions and calls out technical details that still need testing.
+
+- Consume and verify official OpenCode release artifacts. Do not fork OpenCode or substitute the Alpine musl binary. Verify functional parity with the matching upstream image. Target `linux/amd64` first.
+- Design for a standalone OpenCode installation. Do not assume a second container exists; leave any existing instances and their data untouched. Do not add an admin profile, broad appdata mount, host logs, system mounts, or admin credentials to this project.
+- Do not ship Docker CLI, Compose or Buildx plugins, a Docker daemon, Docker-in-Docker, or host socket integration. Build and run test images on GitHub-hosted Actions, not on Unraid.
+
+## Runtime and tools
+
+- Ship and validate a standalone Unraid Docker template named OpenCode for the first release. Keep the instance name and host paths configurable. Define exactly two required persistent mounts: `/home/opencode` (this container’s private home) and `/workspace` (the parent directory of projects). Any extra mounts are user-added, not predefined. Initialize missing home paths only. Do not overwrite existing files or recursively change ownership of mounted directories.
+- Run OpenCode as a non-root user with configurable UID/GID and container-local sudo. Use Bash interactively and keep Debian’s `/bin/sh` behavior intact. Start from a neutral location; each repository is its own project, without blocking deliberate cross-project reads.
+- Use the baseline inventory in `docs/PLAN.md`: Git/Git LFS/`gh`, SSH client and `rsync`, terminal utilities, GCC/G++/Make, `pkg-config`, CMake/Ninja, and common native headers. Include Python 3 as `python` and `python3` with real `pip`, `venv`, `uv`/`uvx`, and one Node LTS with `npm`/`npx`. Keep Debian’s system Python protected; put Python dependencies and test tooling in project environments. Go, Rust, and Tauri are opt-in, with temporary and manifest-backed setup.
+- Restore explicit APT, `uv tool`, and reviewed named recipe selections, using currently available versions. Treat manifests as data, never as arbitrary shell commands. Separate persistent settings from container-local caches, generated tools, and package-manager state. Keep project dependencies and lockfiles in their respective projects.
+
+## Security and verification
+
+- Never commit or print private keys, passwords, tokens, pairing links, or sensitive diagnostics. Use dedicated development credentials and test fixtures. The home mount and its backups contain secrets; software running as the same user can access them.
+- Keep remote pairing opt-in, preserve the tunnel identity and server authentication across recreation, and verify that the selected startup mode really reconnects an existing tunnel. Do not claim continuity without a test.
+- Test GitHub round trips, tool restoration, sibling project selection, hosted container builds, and OpenCode state continuity across recreation, upgrade, and rollback. Keep test workflows separate from GHCR publication. Track stable upstream OpenCode releases, publish tested image digests to immutable `<upstream>-rN` tags, and move the upstream-version and `latest` aliases only after tests pass.
+- Do not change live Unraid state without specific authorization. A documentation or implementation task in this repository does not grant authority over host mounts, other containers, or live credentials.
