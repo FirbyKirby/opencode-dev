@@ -162,7 +162,8 @@ test "$alpha_id" != "$beta_id"
 request --fail --user "opencode:$password" --get \
     --data-urlencode "location[directory]=/workspace/alpha" \
     --data-urlencode "path=/workspace/beta" \
-    "http://$address/api/fs/list" | jq -e 'any(.data[]; .name == "shared.txt")' >/dev/null
+    "http://$address/api/fs/list" | jq -e 'any(.data[]; .type == "file" and (.path | endswith("beta/shared.txt")))' >/dev/null
+echo 'Sibling project separation and intentional cross-project listing passed.'
 
 # Create a baseline session, stop cleanly, and back up /home/opencode
 session1=$(request --fail --user "opencode:$password" -X POST \
