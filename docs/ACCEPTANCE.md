@@ -1,0 +1,41 @@
+# Unraid and GitHub acceptance checklist
+
+CI validates the image, native builds, tool restoration, sibling projects, and backup/rollback on hosted runners. The checks below require your live Unraid host and a dedicated test GitHub identity, so run them manually before the first public stable release.
+
+## 1. Publish a tested candidate image
+
+1. In GitHub Actions, run **Publish release candidate** (`publish-candidate.yml`) from the tested branch with a tag such as `2.6.6-rc1`.
+2. Wait for the `build-and-test` and `publish` jobs to succeed, and note the pushed digest from the workflow summary.
+3. While the repository is private, GHCR packages are private by default. On Unraid, sign in to `ghcr.io` with a token that has `read:packages` (or make the candidate package public) before pulling.
+
+## 2. Standalone Unraid template test
+
+If another OpenCode container already runs on this Unraid host, choose a distinct container name, host port, and test appdata/workspace directories so the existing installation stays untouched.
+
+1. Follow [docs/UNRAID.md](UNRAID.md) to install `unraid/opencode.xml` through Unraid’s Docker UI.
+2. Set **Repository** to the published candidate tag or digest (for example `ghcr.io/firbykirby/opencode-dev:2.6.6-rc1`).
+3. Confirm only two path mappings exist (`/home/opencode` and `/workspace`), networking is `bridge`, and **Privileged** is off.
+4. Set `PUID`/`PGID` for your test directories and enter a unique `OPENCODE_PASSWORD`.
+5. Start the container, open the **WebUI** link, and sign in with username `opencode`.
+6. Verify files created in `/workspace` have the expected Unraid UID/GID and `/home/opencode/.cache` is not created.
+
+## 3. First-release acceptance gates on Unraid
+
+1. **Private GitHub round trip:**
+   - Configure a dedicated test SSH key in `/home/opencode/.ssh` (`0700`/`0600`) and sign in with `gh auth login`.
+   - Clone a private test repository into `/workspace/<repo>`, edit and test it, commit, and push.
+   - Recreate the container from Unraid’s Docker UI, then verify the checkout, `git fetch`/`git push`, and `gh auth status` work without logging in again.
+   - Push a Dockerfile or test change and use `gh run list` / `gh run view` from inside OpenCode to confirm GitHub Actions built and tested it.
+2. **Persistent tool restoration:**
+   - Run `devtool add apt hello` and `devtool add uv-tool ruff`, plus one temporary install (`devtool install apt sl`).
+   - Recreate the container from Unraid’s Docker UI.
+   - Confirm `hello` and `ruff` return (and sync logs report their installed versions), while `sl` does not.
+3. **State continuity, upgrade, and rollback:**
+   - Create an OpenCode session, stop the container, and back up the test `/home/opencode` directory.
+   - Recreate or switch the Repository field to a second candidate tag/revision; confirm config, sessions, and auth survive.
+   - Stop the container, switch back to the prior candidate tag, restore the backup if needed, and verify the session returns.
+   - *(Optional, opt-in only)* If testing remote pairing on Unraid, switch to managed mode (`opencode serve --service --hostname 0.0.0.0 --port 4096`), enable remote pairing, recreate the container, and verify the same tunnel hostname and paired client reconnect without re-pairing.
+
+## 4. Record results
+
+Record the Unraid version, tested candidate tag and digest, and pass/fail status for each gate before moving to Phase 4 release automation.

@@ -1,0 +1,33 @@
+name: Build and smoke test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  foundation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Check shell syntax
+        run: |
+          sh -n scripts/fetch-tools.sh
+          sh -n scripts/entrypoint.sh
+          sh -n tests/smoke.sh
+          sh -n tests/persistence.sh
+          sh -n tests/workflows.sh
+      - name: Validate the Unraid template
+        run: python3 tests/unraid-template.py
+      - name: Build linux/amd64 image
+        run: docker build --platform linux/amd64 --tag opencode-foundation:ci .
+      - name: Run foundation smoke tests
+        run: sh tests/smoke.sh opencode-foundation:ci
+      - name: Verify manifest restoration and recipes
+        run: sh tests/persistence.sh opencode-foundation:ci
+      - name: Verify native builds, workflows, and rollback
+        run: sh tests/workflows.sh opencode-foundation:ci
