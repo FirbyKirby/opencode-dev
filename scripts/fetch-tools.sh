@@ -26,18 +26,21 @@ collect_licenses() {
     name=$1
     shift
     mkdir -p "/out/licenses/$name"
-    count=0
+    total=0
     for source in "$@"; do
         [ -e "$source" ] || continue
-        find "$source" -maxdepth 2 \( -iname 'LICENSE*' -o -iname 'COPYING*' \) -type f -print 2>/dev/null | while read -r file; do
+        while read -r file; do
+            [ -n "$file" ] || continue
             case "$file" in *CHANGELOG*|*README*) continue ;; esac
             destination="/out/licenses/$name/$(basename "$file")"
-            [ -e "$destination" ] && { echo "License name collision in $name for $(basename "$file")." >&2; exit 1; }
+            [ -e "$destination" ] && { echo "License name collision in $name for $(basename "$file")." >&2; return 1; }
             install -D -m 0644 "$file" "$destination"
-            printf '%s\n' "$destination"
-        done | { while read -r installed; do count=$((count + 1)); done; test "$count" -gt 0; } \
-            || { echo "No license file collected for $name." >&2; exit 1; }
+            total=$((total + 1))
+        done <<EOF
+$(find "$source" -maxdepth 2 \( -iname 'LICENSE*' -o -iname 'COPYING*' \) -type f -print 2>/dev/null)
+EOF
     done
+    [ "$total" -gt 0 ] || { echo "No license file collected for $name." >&2; return 1; }
 }
 
 archive=opencode-linux-x64-baseline.tar.gz
