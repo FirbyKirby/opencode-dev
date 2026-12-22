@@ -100,6 +100,9 @@ run_fixture sh -ec '
         exit 1
     fi
     test -f /usr/share/licenses/opencode/LICENSE
+    for component in opencode/LICENSE gh/LICENSE uv/LICENSE-MIT uv/LICENSE-APACHE node/LICENSE; do
+        test -s "/usr/share/licenses/$component" || { echo "Missing license notice: $component" >&2; exit 1; }
+    done
 '
 version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
 upstream="ghcr.io/anomalyco/opencode:$version"

@@ -8,15 +8,16 @@ development agent needs, while keeping the persistent setup simple and secure.
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Build](https://github.com/FirbyKirby/opencode-dev/actions/workflows/build-test.yml/badge.svg)
 
-> **Status:** under development (Phases 1–3 reviewed and CI-tested; no public
-> release published yet). See [docs/PLAN.md](docs/PLAN.md) for the roadmap and
+> **Status:** under development. Phases 1–3 CI and automated review are
+> complete; live Unraid acceptance and publication are pending. See
+> [docs/PLAN.md](docs/PLAN.md) for the roadmap and
 > [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for the release checklist.
 
 ## Features
 
 - Official OpenCode glibc binary, checksum-verified at build time, on a
-  supported Debian base. Faster to update and closer to a conventional
-  development environment than the Alpine container.
+  supported Debian base. A conventional development environment compared to
+  the Alpine container.
 - Non-root `opencode` user with configurable UID/GID and container-local
   passwordless sudo.
 - Bash and a practical developer toolkit: `rg`, `fd`, `jq`, `fzf`,
@@ -132,7 +133,7 @@ policy.
 
 This image embeds and redistributes the official
 [OpenCode](https://github.com/anomalyco/opencode) release under its MIT
-license, plus permissively licensed developer tools (see
+license, plus Debian packages and additional developer tools (see
 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). It is an independent
 image and is not affiliated with or endorsed by the OpenCode project.
 

@@ -12,16 +12,16 @@ for packages installed from Debian repositories.
 | --- | --- | --- | --- |
 | OpenCode (anomalyco/opencode) | tracked upstream release (see image labels) | MIT | `LICENSES/opencode-LICENSE.txt` and `/usr/share/licenses/opencode/` in the image |
 | GitHub CLI (cli/cli) | pinned `GH_VERSION` in the Dockerfile | MIT | `/usr/share/licenses/gh/` in the image |
-| uv (astral-sh/uv) | pinned `UV_VERSION` in the Dockerfile | MIT OR Apache-2.0 | `/usr/share/licenses/uv/` in the image |
+| uv (astral-sh/uv) | pinned `UV_VERSION` in the Dockerfile | MIT OR Apache-2.0 | `LICENSES/uv-LICENSE-*.txt` and `/usr/share/licenses/uv/` in the image |
 | Node.js (nodejs.org) | pinned `NODE_VERSION` in the Dockerfile | MIT (with third-party notices) | `/usr/share/licenses/node/` in the image |
 | ripgrep, fd-find, jq, fzf, sqlite3, and Debian packages | Debian trixie repositories | See each package | `/usr/share/doc/<package>/copyright` in the image |
 
 Debian package archives and their license metadata are fetched from official
-Debian repositories at image build time. The release archives for OpenCode,
-GitHub CLI, uv, and Node.js are download-and-verify the same way the binaries
-are: the license files are copied from the verified upstream release archives,
-except for OpenCode, whose upstream LICENSE text is stored in this repository
-because the binary release archive does not include it.
+Debian repositories at image build time. The release archives for GitHub CLI
+and Node.js supply their own license files, which are copied verbatim into the
+image. OpenCode's binary release archive and uv's release tarball do not
+include a `LICENSE`, so their exact upstream license texts are stored in this
+repository under `LICENSES/` and copied into the image instead.
 
 If a component is missing from this notice or a license file did not make it
 into the image, open an issue so the distribution can be corrected before

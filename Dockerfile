@@ -11,6 +11,8 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 COPY scripts/fetch-tools.sh /usr/local/bin/fetch-tools
 COPY LICENSES/opencode-LICENSE.txt /in/licenses/opencode/LICENSE
+COPY LICENSES/uv-LICENSE-MIT.txt /in/licenses/uv/LICENSE-MIT
+COPY LICENSES/uv-LICENSE-APACHE.txt /in/licenses/uv/LICENSE-APACHE
 RUN test "$TARGETARCH" = amd64 \
     && sh /usr/local/bin/fetch-tools "$OPENCODE_VERSION" "$GH_VERSION" "$UV_VERSION" "$NODE_VERSION"
 

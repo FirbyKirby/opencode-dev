@@ -2,6 +2,8 @@
 !Dockerfile
 !LICENSES/
 !LICENSES/opencode-LICENSE.txt
+!LICENSES/uv-LICENSE-MIT.txt
+!LICENSES/uv-LICENSE-APACHE.txt
 !scripts/
 !scripts/fetch-tools.sh
 !scripts/entrypoint.sh
