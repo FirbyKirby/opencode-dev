@@ -99,6 +99,7 @@ run_fixture sh -ec '
         printf "%s\n" "$output" >&2
         exit 1
     fi
+    test -f /usr/share/licenses/opencode/LICENSE
 '
 version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' "$image")
 upstream="ghcr.io/anomalyco/opencode:$version"

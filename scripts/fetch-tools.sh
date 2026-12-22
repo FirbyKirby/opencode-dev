@@ -27,7 +27,7 @@ collect_licenses() {
     mkdir -p "/out/licenses/$name"
     for source in "$@"; do
         [ -e "$source" ] || continue
-        find "$source" -maxdepth 2 -iname 'LICENSE*' -o -iname 'COPYING*' 2>/dev/null | while read -r file; do
+        find "$source" -maxdepth 2 \( -iname 'LICENSE*' -o -iname 'COPYING*' \) -type f -print 2>/dev/null | while read -r file; do
             case "$file" in *CHANGELOG*|*README*) continue ;; esac
             install -D -m 0644 "$file" "/out/licenses/$name/$(basename "$file")"
         done
