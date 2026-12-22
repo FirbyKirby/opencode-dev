@@ -1,34 +1,141 @@
 # OpenCode on Debian
 
-> **Status:** Phase 3 workflow validation and candidate publishing are in progress. See the [implementation plan](docs/PLAN.md) and [Unraid acceptance checklist](docs/ACCEPTANCE.md). There is no public stable release yet.
+A Debian-based container image for [OpenCode](https://opencode.ai/) that is a
+general-purpose development environment for multiple GitHub-hosted projects.
+It uses the official OpenCode **glibc release binary** and adds the tools a
+development agent needs, while keeping the persistent setup simple and secure.
 
-A standalone Debian-based [OpenCode](https://opencode.ai/) container for developing multiple projects and syncing them with a personal GitHub account. It uses the official OpenCode release binary and adds the tools a development agent needs. No other OpenCode installation is required.
+![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
+![Build](https://github.com/FirbyKirby/opencode-dev/actions/workflows/build-test.yml/badge.svg)
 
-## What ships in the image
+> **Status:** under development (Phases 1–3 reviewed and CI-tested; no public
+> release published yet). See [docs/PLAN.md](docs/PLAN.md) for the roadmap and
+> [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for the release checklist.
 
-- Bash and a practical terminal toolkit: `rg`, `fd`, `jq`, `fzf`, `sqlite3`, archive utilities, and basic network and process diagnostics.
-- Git, Git LFS, GitHub CLI (`gh`), SSH client tools, and `rsync`.
-- Python 3 (as `python` and `python3`), `venv`, `pip`, `uv` and `uvx`, plus one Node.js LTS release with `npm` and `npx`. Use project environments for Python dependencies; Debian’s system Python stays protected.
-- GCC, G++, Make, `pkg-config`, CMake, and Ninja, with development headers for Python, OpenSSL, zlib, and libffi.
-- A non-root OpenCode user with configurable UID/GID and container-local sudo.
+## Features
 
-Go, Rust, and Tauri are supported on demand, not preinstalled. Install tools for a single container, or use the manifest helper to restore selected tools after recreation. Manifests restore currently available versions; they do not promise identical versions or a preserved OS. Keep project dependencies and version declarations in each repository. See [tool persistence and recovery](docs/TOOLS.md) for `devtool` commands and opt-in recipes.
+- Official OpenCode glibc binary, checksum-verified at build time, on a
+  supported Debian base. Faster to update and closer to a conventional
+  development environment than the Alpine container.
+- Non-root `opencode` user with configurable UID/GID and container-local
+  passwordless sudo.
+- Bash and a practical developer toolkit: `rg`, `fd`, `jq`, `fzf`,
+  `sqlite3`, archive and network utilities, Git, Git LFS, GitHub CLI,
+  OpenSSH client, and `rsync`.
+- Python 3 (`python` and `python3`), `venv`, `pip`, `uv` and `uvx`, plus one
+  Node.js LTS release with `npm`/`npx`.
+- C and C++ build toolchain: GCC, G++, Make, `pkg-config`, CMake, Ninja, and
+  common development headers (OpenSSL, zlib, libffi, Python).
+- Declarative tool persistence: `devtool` restores explicitly recorded APT
+  packages, Python CLI tools, and reviewed Go/Rust/Tauri recipes after the
+  container is recreated.
+- `.ssh`, Git and `gh` authentication, OpenCode sessions, and remote-pairing
+  state persist across container recreation.
+- A validated Unraid Docker template (`unraid/opencode.xml`) built around
+  **exactly two required mounts**.
+- Container images are built and tested on GitHub-hosted runners. No Docker
+  daemon, socket, or Docker-in-Docker is installed or required in the image.
 
-## Unraid deployment
+## Requirements
 
-Unraid is the primary deployment and acceptance-test platform. The [OpenCode Docker template](unraid/opencode.xml) defines exactly two required persistent mounts. See the [Unraid installation guide](docs/UNRAID.md) for setup once an image is published. The container name, host port, and host paths are editable; if you already run another instance, choose a unique name, a free port, and a separate appdata directory. Add further mounts manually only if you need them; none are predefined in the template.
+- Linux (x86-64). Unraid is the primary deployment and acceptance platform.
+- Docker or another OCI-compatible runtime.
+- Git SSH or GitHub CLI access for private repositories.
 
-| Container path | What it holds | Example Unraid source for a fresh install |
+## Quick start (once an image is published)
+
+```bash
+mkdir -p /mnt/user/appdata/opencode /mnt/user/home/opencode
+
+docker run -d --name opencode -p 4096:4096 \
+  -e PUID=99 -e PGID=100 \
+  -e OPENCODE_PASSWORD='a-long-unique-secret' \
+  -v /mnt/user/appdata/opencode:/home/opencode \
+  -v /mnt/user/home/opencode:/workspace \
+  ghcr.io/firbykirby/opencode-dev:latest
+```
+
+Sign in at `http://<host>:4096` with username `opencode` and the password you
+chose. On Unraid, install `unraid/opencode.xml` via the Docker UI and follow
+[docs/UNRAID.md](docs/UNRAID.md). `latest` is a moving tag; pin an exact
+revision in production to control updates.
+
+## Two required mounts
+
+| Container path | Purpose | Example host source |
 | --- | --- | --- |
-| `/home/opencode` | Private user home: OpenCode state, Git and `gh` settings, SSH credentials, tool manifests, and optional OpenTunnel identity | `/mnt/user/appdata/opencode` |
-| `/workspace` | Projects, each in its own directory | `/mnt/user/home/opencode` |
+| `/home/opencode` | Private user home: OpenCode state, Git/`gh` settings, SSH keys, tool manifest, optional pairing identity | `/mnt/user/appdata/opencode` |
+| `/workspace` | The parent directory of your projects (each project in its own subdirectory) | `/mnt/user/home/opencode` |
 
-The development container mounts only its **own** appdata directory, not the general appdata share or host system paths. First startup initializes missing home settings without overwriting existing files. Generated tools and caches stay outside the home wherever configurable. `/workspace` is a parent folder, not itself a project: choose the project directory in OpenCode. Cross-project reads remain possible when needed.
+- Use **two different host folders**; never mount the same folder to both and
+  avoid nesting one inside the other. The container refuses identical mounts.
+- Startup creates only missing home paths with the right permissions and never
+  overwrites existing files or takes ownership of either mount.
+- `/workspace` is a container of projects, not itself a Git project. Open each
+  project by its own directory; agents can still read across projects when
+  asked.
+- Generated caches and tools (`.cache`, `uv`/`npm` caches, Go/Rust artifacts)
+  are kept container-local, so `/home/opencode` stays small and predictable.
 
-Keep the private home and backups out of Git. The default standalone server requires `OPENCODE_PASSWORD` and does not attach an OpenTunnel. For testing OpenCode’s managed service, override the image command with `opencode serve --service --hostname 0.0.0.0 --port 4096` (keep the image entrypoint). Managed mode uses the password in its persisted service configuration, not `OPENCODE_PASSWORD`. Public relay pairing remains opt-in and requires a separate continuity test on an explicitly approved disposable deployment.
+## Tool persistence
 
-## Container-image development
+Run `devtool` as `opencode`:
 
-Author Dockerfiles and tests in OpenCode, push a branch, and use `gh` to inspect results. **GitHub-hosted Actions build and run the test containers.** The development image contains no Docker CLI, daemon, plugins, or host socket integration. Publishing to GHCR is separate from branch testing.
+```text
+devtool install apt hello     # install now, not restored after recreation
+devtool add apt hello         # install and restore in future containers
+devtool add uv-tool ruff      # isolated Python CLI, restored
+devtool add recipe rust       # reviewed Go/Rust/Tauri recipe
+devtool list / devtool sync   # show or reapply selections
+```
 
-The first public release targets `linux/amd64` and automatically tracks stable OpenCode releases. Tags such as `2.6.6-r1` are immutable derivative revisions; `2.6.6` follows tested revisions of that upstream version, and `latest` follows the newest tested release. Pin an exact revision if you want to update on your own schedule. See [`docs/PLAN.md`](docs/PLAN.md) for parity, persistence, Unraid template validation, release gates, rollback, and the optional Community Applications submission.
+Restored versions are the currently available ones; manifests are not version
+snapshots. See [docs/TOOLS.md](docs/TOOLS.md) for the full reference and
+recovery mode.
+
+## Security
+
+- The server is authenticated with `OPENCODE_PASSWORD` and listens only as
+  configured. Use a stable, unique password; integration with a public relay
+  is opt-in.
+- `/home/opencode` contains credentials: treat its appdata directory and any
+  backups as secret-bearing, and keep them out of Git.
+- Container-local sudo allows package installation inside the container; it
+  does not grant host access. The image ships no Docker daemon or socket.
+- Never commit real tokens or keys. CI keeps repository permissions minimal
+  and publishes only through the separate, explicitly approved workflow.
+
+## Building and testing
+
+CI on GitHub-hosted runners builds the `linux/amd64` image and runs:
+
+- smoke tests (startup, authentication, required mounts, tool parity);
+- persistence and recipe restoration tests;
+- native builds, Python C extension, `uv`/`uvx`, `node-gyp`, sibling projects,
+  and backup/rollback continuity.
+
+Releasing is deliberate: a validated image must first be promoted to a
+`-rcN` candidate tag, then tested on Unraid against
+[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md), before stable version tags are
+published. See [docs/PLAN.md](docs/PLAN.md) for the release and versioning
+policy.
+
+## Documentation
+
+- [docs/PLAN.md](docs/PLAN.md) — architecture, phases, release policy
+- [docs/UNRAID.md](docs/UNRAID.md) — Unraid template installation
+- [docs/TOOLS.md](docs/TOOLS.md) — `devtool` reference and recovery
+- [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) — release checklist
+- [AGENTS.md](AGENTS.md) — project guidance for coding agents
+
+## Acknowledgements
+
+This image embeds and redistributes the official
+[OpenCode](https://github.com/anomalyco/opencode) release under its MIT
+license, plus permissively licensed developer tools (see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)). It is an independent
+image and is not affiliated with or endorsed by the OpenCode project.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).

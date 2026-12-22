@@ -1,5 +1,7 @@
 **
 !Dockerfile
+!LICENSES/
+!LICENSES/opencode-LICENSE.txt
 !scripts/
 !scripts/fetch-tools.sh
 !scripts/entrypoint.sh

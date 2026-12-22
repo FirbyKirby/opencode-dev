@@ -10,6 +10,7 @@ RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
     && rm -rf /var/lib/apt/lists/*
 COPY scripts/fetch-tools.sh /usr/local/bin/fetch-tools
+COPY LICENSES/opencode-LICENSE.txt /in/licenses/opencode/LICENSE
 RUN test "$TARGETARCH" = amd64 \
     && sh /usr/local/bin/fetch-tools "$OPENCODE_VERSION" "$GH_VERSION" "$UV_VERSION" "$NODE_VERSION"
 
@@ -40,6 +41,7 @@ RUN apt-get update \
     && ln -s opencode /usr/local/bin/opencode2
 
 COPY --from=downloads /out/bin/ /usr/local/bin/
+COPY --from=downloads /out/licenses/ /usr/share/licenses/
 COPY --from=downloads /out/node/ /opt/node/
 COPY --chmod=0755 scripts/entrypoint.sh /usr/local/bin/opencode-entrypoint
 COPY --chmod=0755 scripts/devtool.py /usr/local/bin/devtool
