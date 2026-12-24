@@ -32,6 +32,8 @@ development agent needs, while keeping the persistent setup simple and secure.
   container is recreated.
 - `.ssh`, Git and `gh` authentication, OpenCode sessions, and remote-pairing
   state persist across container recreation.
+- Honors the `TZ` environment variable (timezone-data is bundled); Unraid's
+  template exposes a **Timezone** field, and the default is UTC.
 - A validated Unraid Docker template (`unraid/opencode.xml`) built around
   **exactly two required mounts**.
 - Container images are built and tested on GitHub-hosted runners. No Docker

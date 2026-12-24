@@ -49,6 +49,8 @@ run_fixture bash -ec '
     test "$(id -g)" = 31112
     test "$PWD" = /workspace
     test "$HOME" = /home/opencode
+    test -f /usr/share/zoneinfo/America/Chicago
+    test "$(date +%Z)" = UTC
     test "$(stat -c %a "$HOME/.ssh")" = 700
     test "$(opencode --version)" = "$(opencode2 --version)"
     for tool in bash git git-lfs gh ssh rsync curl wget rg fd jq fzf sqlite3 tree less zip unzip zstd \
@@ -226,4 +228,11 @@ docker rm -f "$server" >/dev/null
 server=
 start_managed
 check_paired
+
+# The TZ environment variable is honored by the image (tzdata installed).
+zone=$(docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e TZ=America/Chicago \
+    --mount "type=bind,src=$fixture/home,dst=/home/opencode" \
+    --mount "type=bind,src=$fixture/workspace,dst=/workspace" "$image" date +%Z)
+case "$zone" in CST|CDT) ;; *) echo "TZ was not honored: $zone" >&2; exit 1 ;; esac
+
 # Do not dump raw server logs or response bodies with secrets.
