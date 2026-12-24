@@ -98,6 +98,13 @@ for attempt in $(seq 1 30); do
 done
 test -f "$fixture/projects/restored"
 test "$(docker exec "$container" stat -c '%i %y' "$marker")" = "$before"
+# An interactive (non-root, non-entrypoint) shell must see the recorded uv tool
+# on PATH via /etc/bash.bashrc; agents started by the server get the same dir
+# from the entrypoint's runtime PATH.
+docker exec --user opencode "$container" bash -ic 'command -v ruff >/dev/null' 2>/dev/null \
+    || { echo 'UV tool directory missing from interactive shell PATH.' >&2; exit 1; }
+# The root shell environment must not expose the user-writable tool directory.
+docker exec "$container" sh -ec 'case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) exit 1 ;; esac'
 docker exec --user "$uid:$gid" "$container" devtool remove apt hello
 if docker exec --user "$uid:$gid" "$container" devtool list | grep -Fxq 'apt hello'; then exit 1; fi
 docker exec --user "$uid:$gid" "$container" /usr/bin/hello >/dev/null

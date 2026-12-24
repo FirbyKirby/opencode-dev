@@ -71,6 +71,16 @@ ENV HOME=/home/opencode \
     CARGO_HOME=/var/lib/opencode-image/cargo \
     RUSTUP_HOME=/var/lib/opencode-image/rustup
 
+# Interactive bash shells started with docker exec (not through the entrypoint)
+# inherit only the image PATH. Put the generated tool directory on PATH for
+# interactive, non-root shells so manifest-installed commands like uv tools are
+# immediately available. Root initialization keeps its own fixed PATH
+# (scripts/entrypoint.sh), and servers get the tool dir via the entrypoint.
+RUN printf '%s\n' \
+    'if [ -d "${UV_TOOL_BIN_DIR:-}" ] && [ "$(id -u 2>/dev/null)" != 0 ]; then' \
+    '  case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) ;; *) export PATH="$PATH:$UV_TOOL_BIN_DIR" ;; esac' \
+    'fi' >> /etc/bash.bashrc
+
 RUN set -eu; \
     for command in opencode opencode2; do \
         reported=$("$command" --version); \
