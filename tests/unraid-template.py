@@ -22,8 +22,10 @@ assert not next(c for c in paths if c.get('Target') == '/workspace').get('Defaul
 ports = [c for c in configs if c.get('Type') == 'Port']
 assert len(ports) == 1 and ports[0].get('Target') == '4096' and ports[0].get('Mode') == 'tcp'
 variables = [c for c in configs if c.get('Type') == 'Variable']
-assert len(variables) == 3 and {c.get('Target') for c in variables} == {'PUID', 'PGID', 'OPENCODE_PASSWORD'}
+assert len(variables) == 4 and {c.get('Target') for c in variables} == {'PUID', 'PGID', 'TZ', 'OPENCODE_PASSWORD'}
+timezone = next(c for c in variables if c.get('Target') == 'TZ')
+assert timezone.get('Default') == timezone.text == 'America/Chicago'
 password = next(c for c in variables if c.get('Target') == 'OPENCODE_PASSWORD')
 assert password.get('Mask') == password.get('Required') == 'true'
 assert not password.text and password.get('Default') == ''
-print('Unraid template: two required paths, bridge networking, no privileged overrides.')
+print('Unraid template: two required paths, bridge networking, no privileged overrides, TZ exposed.')

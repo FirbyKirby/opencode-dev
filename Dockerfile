@@ -29,10 +29,13 @@ RUN apt-get update \
         fd-find file findutils fzf gawk git git-lfs gnupg grep jq less nano \
         openssh-client patch ripgrep rsync sed sqlite3 tar tree unzip vim-tiny wget xz-utils zip zstd \
         dnsutils iproute2 iputils-ping lsof netcat-openbsd procps psmisc strace \
+        tzdata \
         build-essential cmake ninja-build pkg-config libffi-dev libssl-dev zlib1g-dev \
         python3 python3-dev python3-pip python3-venv python-is-python3 \
         gosu sudo tini util-linux \
     && rm -rf /var/lib/apt/lists/* \
+    && ln -snf /usr/share/zoneinfo/Etc/UTC /etc/localtime \
+    && echo Etc/UTC > /etc/timezone \
     && groupadd --gid 1000 opencode \
     && useradd --uid 1000 --gid opencode --home-dir /home/opencode --no-create-home --shell /bin/bash opencode \
     && install -d -m 0755 /home/opencode /workspace \
