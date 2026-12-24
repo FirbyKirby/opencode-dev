@@ -2,6 +2,14 @@
 
 Run `devtool` as `opencode`, for example from an OpenCode terminal. The baseline tools are already installed. Use project lockfiles and environments for application libraries.
 
+Tools installed with `devtool add uv-tool <name>` are placed on `PATH` for the
+OpenCode server and for interactive non-root shells (via `/etc/bash.bashrc`).
+Root shells and root console sessions never include the tool directory. If you
+open a shell with `docker exec -u opencode`, `bash` will include the tool
+directory; if you use `sh` directly, call tools by full path
+(`/var/lib/opencode-image/bin/<name>`) or run `devtool sync` and export the
+directory yourself.
+
 | Command | Effect |
 | --- | --- |
 | `devtool install apt hello` | Install now without recording it. |
