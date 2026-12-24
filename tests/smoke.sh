@@ -47,7 +47,8 @@ grep -q 'Set OPENCODE_PASSWORD' "$fixture/missing-password"
 run_fixture bash -ec '
     test "$(id -u)" = 31111
     test "$(id -g)" = 31112
-    test "$PWD" = /home/opencode
+    test "$PWD" = /workspace
+    test "$HOME" = /home/opencode
     test "$(stat -c %a "$HOME/.ssh")" = 700
     test "$(opencode --version)" = "$(opencode2 --version)"
     for tool in bash git git-lfs gh ssh rsync curl wget rg fd jq fzf sqlite3 tree less zip unzip zstd \

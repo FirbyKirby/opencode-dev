@@ -55,7 +55,7 @@ Require both paths to be separately mounted and writable by the configured runti
 
 A minimal root entrypoint validates `PUID` and `PGID`, prepares container-local paths, and initializes missing home files and directories. A mounted home hides image files at that path, so store startup defaults elsewhere in the image and seed only missing items. Never overwrite existing settings, copy secrets from another container, or recursively change ownership of either bind mount. Report existing ownership problems and document a targeted correction. Use restrictive permissions on the private home and credential files. Start OpenCode as the `opencode` user, not root.
 
-`/workspace` is a **parent directory of projects**, not the default Git repository or OpenCode project. Start the service from a neutral location outside `/workspace`, such as `/home/opencode`, and verify the client flow for selecting `/workspace/<project>`. Each repository owns its own history, project-local OpenCode settings, and language dependencies. Do not enforce one directory per session as a filesystem restriction: agents may read across projects when asked. This is organizational separation, not sandboxing.
+`/workspace` is a **parent directory of projects**, not itself a project. The server starts with `/workspace` as its default working location so the WebUI and TUI open on the projects folder; each repository is still its own project when selected, with its own history, project-local OpenCode settings, and language dependencies. Clients read across projects when asked. This is organizational separation, not sandboxing.
 
 ### Durable and disposable state
 
@@ -137,7 +137,7 @@ Before the first public stable release, install the XML through Unraid’s Docke
 
 ### Implementation order
 
-1. **Foundation:** Debian build, verified glibc artifact and baseline tools; establish the non-root server, neutral project selection, and remote-pairing startup behavior. Add initial upstream parity and runtime tests.
+1. **Foundation:** Debian build, verified glibc artifact and baseline tools; establish the non-root server, default `/workspace` location, project selection, and remote-pairing startup behavior. Add initial upstream parity and runtime tests.
 2. **Persistence and template:** enforce and initialize both mounts, configure disposable paths, build the manifest helper, and verify recreation and recovery with APT, `uv tool`, and the opt-in recipes. Add the XML template and its CI checks.
 3. **Workflow and Unraid validation:** prove hosted image testing, publish a candidate, and validate the two-mount template and first-release acceptance workflows on Unraid.
 4. **Release:** finish automated upstream tracking and tested GHCR promotion. Ship the validated template and installation, backup, and recovery instructions with the first public stable release. Consider Community Applications submission separately.

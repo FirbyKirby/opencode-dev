@@ -60,7 +60,7 @@ for target in /home/opencode /workspace; do
 done
 
 gosu opencode sh -eu -c 'umask 077; mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.local/state" "$HOME/.ssh"'
-cd /home/opencode
+cd /workspace 2>/dev/null || cd /home/opencode || fail 'Neither /workspace nor /home/opencode is usable.'
 runtime_path="/opt/node/bin:/usr/local/bin:$PATH:$UV_TOOL_BIN_DIR"
 case "${OPENCODE_SKIP_TOOL_SYNC:-0}" in
     0) gosu opencode /usr/bin/env "PATH=$runtime_path" /usr/local/bin/devtool sync --if-changed \

@@ -72,9 +72,9 @@ revision in production to control updates.
   avoid nesting one inside the other. The container refuses identical mounts.
 - Startup creates only missing home paths with the right permissions and never
   overwrites existing files or takes ownership of either mount.
-- `/workspace` is a container of projects, not itself a Git project. Open each
-  project by its own directory; agents can still read across projects when
-  asked.
+- `/workspace` is a container of projects, not itself a Git project. The server
+  opens there by default (WebUI and TUI); open each project by its own
+  directory, and agents can still read across projects when asked.
 - Generated caches and tools (`.cache`, `uv`/`npm` caches, Go/Rust artifacts)
   are kept container-local, so `/home/opencode` stays small and predictable.
 
