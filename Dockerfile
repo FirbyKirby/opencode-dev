@@ -4,7 +4,7 @@ ARG TARGETARCH
 ARG OPENCODE_VERSION=2.6.7
 ARG GH_VERSION=2.108.0
 ARG UV_VERSION=0.14.0
-ARG NODE_VERSION=24.24.0
+ARG NODE_VERSION=26.15.1
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends ca-certificates curl xz-utils \
@@ -21,7 +21,7 @@ FROM debian:trixie-slim
 ARG OPENCODE_VERSION=2.6.7
 ARG OPENCODE_REVISION=r0
 ARG OPENCODE_BASE_DIGEST=unknown
-ARG NODE_VERSION=24.24.0
+ARG NODE_VERSION=26.15.1
 LABEL org.opencontainers.image.title="OpenCode on Debian" \
       org.opencontainers.image.source="https://github.com/FirbyKirby/opencode-dev" \
       org.opencontainers.image.version="${OPENCODE_VERSION}" \
