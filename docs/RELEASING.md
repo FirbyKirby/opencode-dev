@@ -25,7 +25,7 @@ a GitHub issue is opened (label `auto-release`) and GitHub's normal failed-run
 notification alerts you.
 
 Keep your Unraid template pointed at `latest` if you want updates automatically.
-Rolling back means selecting a previous `-rN` tag/digest; the mobile `latest`
+Rolling back means selecting a previous `-rN` tag/digest; the moving `latest`
 alias never moves backward by itself.
 
 ## Fix-only candidates (same upstream version)
@@ -50,7 +50,7 @@ counter and never overwrites an existing `-rN`.
 | `2.6.6-r1` | Immutable derivative build of upstream 2.6.6 | Never overwritten |
 | `2.6.6` | Newest tested build of upstream 2.6.6 | Moves within the version |
 | `latest` | Newest tested stable upstream version | Moves |
-| `2.6.6-rcN` | Pre-release candidate for manual Uatesting | Never promoted to stable automatically |
+| `2.6.6-rcN` | Pre-release candidate for manual Unraid testing | Never promoted to stable automatically |
 
 "Tested" means the full CI suite in `upstream-release.yml` passed on that exact
 build. A checksum-verified upstream archive, matching upstream image versions,
