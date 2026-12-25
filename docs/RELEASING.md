@@ -25,6 +25,30 @@ If the build or any test fails, nothing is published and `latest` is untouched;
 a GitHub issue is opened (label `auto-release`) and GitHub's normal failed-run
 notification alerts you.
 
+## Weekly maintenance (Debian and tracked tools)
+
+`maintenance-release.yml` runs weekly (and manually) to keep the image current
+for non-OpenCode components:
+
+1. **Detect:** compares pinned `gh`, `uv`, and Node (latest LTS) versions with
+   their newest stable releases, and compares the `debian:trixie-slim` base
+   digest with the one the previous image was built from (stored in the
+   `org.opencontainers.image.base.digest` label).
+2. **If anything changed:** bump the tool `ARG`s in the Dockerfile, build with a
+   fresh Debian base, and run the full suite.
+3. **Publish only on green:** the next immutable `<upstream>-rN` tag plus the
+   moving `<upstream>` and `latest` aliases. No GitHub Release is created for
+   maintenance revisions; Releases are reserved for new upstream OpenCode
+   versions. Failures open an `auto-release` issue and leave `latest` alone.
+
+Because a rebuild pulls `apt` packages fresh, Debian-provided dependencies
+(OpenSSL, zlib, compilers, Python, etc.) track the newest versions available in
+the release. Tool binaries are official static builds; their `--version`
+checks run during the image build and if a future gh/uv/Node fails on this base
+(make/run), the build or test suite catches it and nothing is published. The
+`gh` authenticated API path is covered by the Unraid acceptance checklist, not
+by CI, since the running container has no credential.
+
 Keep your Unraid template pointed at `latest` if you want updates automatically.
 Rolling back means selecting a previous `-rN` tag/digest; the moving `latest`
 alias never moves backward by itself.

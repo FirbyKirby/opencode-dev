@@ -22,6 +22,9 @@ Build a maintainable, single-user Debian/glibc OpenCode development image for mu
   immutable `<upstream>-rN` tags, the moving `<upstream>`/`latest` aliases, and
   a GitHub Release. It never overwrites an existing `-rN`; on failure it opens
   an `auto-release` issue and leaves `latest` untouched.
+- `maintenance-release.yml` runs weekly to refresh the Debian base and tracked
+  tools (gh, uv, Node LTS); it publishes only tags (no GitHub Release) and
+  never overwrites an `-rN`.
 - `publish-candidate.yml` is for manual `-rcN` candidates of same-version image
   changes; candidates never touch stable tags.
 - Keep `docs/RELEASING.md` accurate when changing release behavior.
