@@ -12,8 +12,7 @@ on:
         type: boolean
         default: false
 
-# Only one automatic release may run at a time.
-# Only one automatic release may run at a time (shared with maintenance-release).
+# Serialized with maintenance-release so the two automatic pipelines never overlap.
 concurrency:
   group: image-release
   cancel-in-progress: false
@@ -105,7 +104,8 @@ jobs:
         if: steps.version.outputs.upstream != ''
         id: build_digest
         run: |
-          digest=$(docker pull debian:trixie-slim >/dev/null && docker image inspect --format '{{index .RepoDigests 0}}' debian:trixie-slim)
+          set -euo pipefail
+          digest=$(docker pull debian:trixie-slim >/dev/null && docker image inspect --format "{{index .RepoDigests 0}}" debian:trixie-slim)
           case "$digest" in *@sha256:*) ;; *) echo "Unexpected Debian digest: $digest" >&2; exit 1 ;; esac
           printf '%s' "${digest##*@sha256:}" | grep -Eq '^[0-9a-f]{64}$' \
             || { echo "Unexpected Debian digest: $digest" >&2; exit 1; }
@@ -161,8 +161,8 @@ jobs:
         run: |
           set -euo pipefail
           gzip -dc tested-image.tar.gz | docker load
-          version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' opencode-rel:tested)
-          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' opencode-rel:tested)
+          version=$(docker image inspect --format "{{index .Config.Labels \"org.opencontainers.image.version\"}}" opencode-rel:tested)
+          revision=$(docker image inspect --format "{{index .Config.Labels \"org.opencontainers.image.revision\"}}" opencode-rel:tested)
           expected=${VERSION%%-*}
           test "$version" = "$expected" \
             || { echo "Image version $version does not match $expected." >&2; exit 1; }
@@ -205,7 +205,7 @@ jobs:
           fi
           echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Promote tags and publish a GitHub Release
+      - name: Promote tags and write release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -215,26 +215,25 @@ jobs:
           base="ghcr.io/$owner_lower/$REPO"
           immutable_tag="$VERSION-r$REVISION"
 
-          if gh release view "$immutable_tag" --repo "$OWNER/$REPO" >/dev/null 2>&1; then
-            echo "GitHub release $immutable_tag already exists; refusing to overwrite." >&2
-            exit 1
-          fi
-
           for tag in "$immutable_tag" "$VERSION" "latest"; do
             docker tag opencode-rel:tested "$base:$tag"
             docker push "$base:$tag"
           done
-          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$base:latest")
+          digest=$(docker image inspect --format "{{index .RepoDigests 0}}" "$base:$immutable_tag")
+
+          cat > release-notes.md <<EOF
+          Automatically built from upstream opencode v${VERSION} (https://github.com/anomalyco/opencode/releases/tag/v${VERSION}).
+
+          - Image: ${base}:${immutable_tag} (immutable)
+          - Also updated: ${VERSION} and latest
+          - Digest: ${digest}
+
+          Successful: image build and the full CI test suite passed.
+          EOF
 
           gh release create "$immutable_tag" --repo "$OWNER/$REPO" --target "${{ steps.bump.outputs.head_sha }}" \
             --title "OpenCode ${VERSION} (build ${REVISION})" \
-            --notes "Automatically built from upstream [opencode v${VERSION}](https://github.com/anomalyco/opencode/releases/tag/v${VERSION}).
-
-- Image: \`$base:$immutable_tag\` (immutable)
-- Also updated: \`$base:$VERSION\`, \`$base:latest\`
-- Digest: $digest
-
-Successful: image build and the full CI test suite passed."
+            --notes-file release-notes.md
           printf 'Promoted %s and updated latest.\n' "$immutable_tag" >> "$GITHUB_STEP_SUMMARY"
 
   report-failure:
