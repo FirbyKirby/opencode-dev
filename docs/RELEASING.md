@@ -43,9 +43,11 @@ for non-OpenCode components:
 
 Because a rebuild pulls `apt` packages fresh, Debian-provided dependencies
 (OpenSSL, zlib, compilers, Python, etc.) track the newest versions available in
-the release. Tool binaries are official static builds; any future gh/uv/Node
-that breaks on this base fails the version checks or the test suite, so an
-incompatible tool is never published.
+the release. Tool binaries are official static builds; their `--version`
+checks run during the image build and if a future gh/uv/Node fails on this base
+(make/run), the build or test suite catches it and nothing is published. The
+`gh` authenticated API path is covered by the Unraid acceptance checklist, not
+by CI, since the running container has no credential.
 
 Keep your Unraid template pointed at `latest` if you want updates automatically.
 Rolling back means selecting a previous `-rN` tag/digest; the moving `latest`

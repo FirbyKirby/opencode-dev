@@ -67,8 +67,11 @@ run_fixture bash -ec '
     done
     test ! -e /var/run/docker.sock
     case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) ;; *) exit 1 ;; esac
-    gh api repos/anomalyco/opencode/releases/latest --jq '.tag_name' > "$TMPDIR/gh-upstream"
-    grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' "$TMPDIR/gh-upstream"
+    curl -fsSL https://api.github.com/repos/anomalyco/opencode/releases/latest | jq -er '.tag_name' |
+        grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+    if [ -n "${GH_TEST_TOKEN:-}" ]; then
+        GH_TOKEN="$GH_TEST_TOKEN" gh api repos/anomalyco/opencode/releases/latest --jq '.tag_name' >/dev/null
+    fi
     sudo -n true
     touch /workspace/owned-by-runtime-user
     git init -q /workspace/first
