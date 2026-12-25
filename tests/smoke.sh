@@ -68,10 +68,10 @@ run_fixture bash -ec '
     test ! -e /var/run/docker.sock
     case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) ;; *) exit 1 ;; esac
     curl -fsSL https://api.github.com/repos/anomalyco/opencode/releases/latest \
-        | jq -er '.tag_name | sub("^v"; "")' \
-        | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
+        | jq -er ".tag_name | sub(\"^v\"; \"\")" \
+        | grep -Eq "^[0-9]+\.[0-9]+\.[0-9]+$"
     if [ -n "${GH_TEST_TOKEN:-}" ]; then
-        GH_TOKEN="$GH_TEST_TOKEN" gh api repos/anomalyco/opencode/releases/latest --jq '.tag_name' >/dev/null
+        GH_TOKEN="$GH_TEST_TOKEN" gh api repos/anomalyco/opencode/releases/latest --jq ".tag_name" >/dev/null
     fi
     sudo -n true
     touch /workspace/owned-by-runtime-user
