@@ -102,7 +102,7 @@ Provide a temporary setup and a manifest-backed setup for Go, Rust, and the Linu
 
 - From OpenCode, edit Dockerfiles, Compose files, and CI workflows using the baseline terminal tools; push with Git and inspect status, logs, and test results with `gh`.
 - On pushes and pull requests, GitHub-hosted Linux runners build the image, launch disposable containers, exercise smoke/integration tests, and retain useful failure output without leaking credentials. Ordinary branch and PR test builds do not publish. Use an explicitly published release candidate for the manual Unraid deployment test. Tauri native/platform packaging also belongs in jobs on the appropriate runner platforms rather than installing a full desktop SDK in the base image.
-- Use separate scheduled and manually triggerable release automation to detect new stable official OpenCode versions. Wait for the required assets and compare upstream parity before publishing. Promote the **tested digest** only after automated tests pass, and retain previous tags and digests for rollback.
+- Use separate scheduled and manually triggerable release automation to detect new stable official OpenCode versions. When a newer stable version is found, automate the whole flow: commit the version bump, build and run the full test suite, and — only when it passes — publish the tested digest to the immutable `<upstream>-rN` tag, the moving `<upstream>` and `latest` aliases, and a GitHub Release. Failures open a `auto-release` issue and leave `latest` untouched rather than publishing a broken image. Manual `-rcN` candidates remain available for testing same-version image changes.
 - **Versioning tracks upstream.** Image versions use the upstream OpenCode version they package, plus a derivative revision for changes on our side (baseline packages, entrypoint, Debian security rebuilds):
 
   | Tag | Meaning | Mutable? |
@@ -140,6 +140,6 @@ Before the first public stable release, install the XML through Unraid’s Docke
 1. **Foundation:** Debian build, verified glibc artifact and baseline tools; establish the non-root server, default `/workspace` location, project selection, and remote-pairing startup behavior. Add initial upstream parity and runtime tests.
 2. **Persistence and template:** enforce and initialize both mounts, configure disposable paths, build the manifest helper, and verify recreation and recovery with APT, `uv tool`, and the opt-in recipes. Add the XML template and its CI checks.
 3. **Workflow and Unraid validation:** prove hosted image testing, publish a candidate, and validate the two-mount template and first-release acceptance workflows on Unraid.
-4. **Release:** finish automated upstream tracking and tested GHCR promotion. Ship the validated template and installation, backup, and recovery instructions with the first public stable release. Consider Community Applications submission separately.
+4. **Release:** finish automated upstream tracking and tested GHCR promotion as described in the Releases section; ship installation, backup, and recovery instructions. Community Applications submission is optional and separate.
 
 Before publishing, settle the Debian release and official tool sources, GitHub/GHCR names, the upstream polling schedule, and the repository license. These choices do not reopen the decisions on scope, Docker, or the required mounts.

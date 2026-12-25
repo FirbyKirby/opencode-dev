@@ -1,0 +1,164 @@
+name: Upstream release
+
+on:
+  schedule:
+    # Daily, early UTC morning; also dispatch manually.
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build and release the current upstream version even if it is already published
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  packages: write
+  issues: write
+
+# Only one automatic release may run at a time.
+concurrency:
+  group: upstream-release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      OWNER: FirbyKirby
+      REPO: opencode-dev
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Determine and bump the upstream version
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess
+
+          def sh(*args, check=True):
+              return subprocess.run(args, check=check, capture_output=True, text=True)
+
+          def out(key, value):
+              with open(os.environ["GITHUB_OUTPUT"], "a") as handle:
+                  handle.write(f"{key}={value}\n")
+
+          latest = json.loads(sh("gh", "api", "repos/anomalyco/opencode/releases/latest").stdout)
+          upstream = latest["tag_name"].lstrip("v")
+          if not re.fullmatch(r"\d+\.\d+\.\d+", upstream):
+              print(f"::warning::Unexpected upstream tag {upstream!r}; skipping.")
+              raise SystemExit(0)
+
+          current = (sh("sed", "-n", "s/^ARG OPENCODE_VERSION=//p", "Dockerfile").stdout.splitlines() or [""])[0]
+          is_newer = bool(re.fullmatch(r"\d+\.\d+\.\d+", current)) and \
+              tuple(map(int, upstream.split("."))) > tuple(map(int, current.split(".")))
+          force = os.environ.get("FORCE", "false") == "true"
+
+          if not (force or is_newer):
+              print("No newer stable OpenCode release; nothing to do.")
+              raise SystemExit(0)
+
+          if current != upstream:
+              sh("sed", "-i", f"s/^ARG OPENCODE_VERSION=.*/ARG OPENCODE_VERSION={upstream}/", "Dockerfile")
+              sh("git", "config", "user.name", "opencode-dev bot")
+              sh("git", "config", "user.email", "opencode-dev[bot]@users.noreply.github.com")
+              sh("git", "add", "Dockerfile")
+              sh("git", "commit", "-m", f"Track upstream OpenCode v{upstream}")
+              sh("git", "push", "origin", "HEAD:main")
+          out("upstream", upstream)
+          out("head_sha", sh("git", "rev-parse", "HEAD").stdout.strip())
+          print(f"Releasing {upstream}{' (forced)' if force else ''}.")
+          PY
+
+      - name: Compute the next derivative revision
+        id: revision
+        if: steps.version.outputs.upstream != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          rev=$(python3 - <<'PY'
+          import json, os, subprocess, re
+          ver = os.environ["VERSION"]
+          tags = []
+          try:
+              data = json.loads(subprocess.run(["gh","api","user/packages","container","opencode-dev","versions","--paginate"], check=True, capture_output=True, text=True).stdout)
+          except Exception:
+              data = []
+          for entry in data if isinstance(data, list) else []:
+              for tag in (entry.get("metadata", {}).get("container", {}).get("tags") or []):
+                  tags.append(tag)
+          m = re.findall(rf"^{re.escape(ver)}-r(\d+)$", "\n".join(tags), re.M)
+          print(max(map(int, m)) + 1 if m else 1)
+          PY
+          )
+          echo "revision=$rev" >> "$GITHUB_OUTPUT"
+
+      - name: Build and test the new image
+        if: steps.version.outputs.upstream != ''
+        id: build
+        run: |
+          docker build --platform linux/amd64 --build-arg "OPENCODE_VERSION=${{ steps.version.outputs.upstream }}" \
+            --build-arg "OPENCODE_REVISION=${{ steps.revision.outputs.revision }}" \
+            --tag opencode-rel:tested .
+          sh tests/smoke.sh opencode-rel:tested
+          sh tests/persistence.sh opencode-rel:tested
+          sh tests/workflows.sh opencode-rel:tested
+
+      - name: Promote tested digest and publish a GitHub Release
+        if: success() && steps.version.outputs.upstream != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.upstream }}
+          REVISION: ${{ steps.revision.outputs.revision }}
+          HEAD_SHA: ${{ steps.version.outputs.head_sha }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GITHUB_TOKEN" | docker login ghcr.io -u "x-access-token" --password-stdin
+          owner_lower=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          base="ghcr.io/$owner_lower/$REPO"
+          for tag in "$VERSION-r$REVISION" "$VERSION" "latest"; do
+            docker tag opencode-rel:tested "$base:$tag"
+            docker push "$base:$tag"
+          done
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$base:latest")
+          gh release create "$VERSION-r$REVISION" --repo "$OWNER/$REPO" --target "$HEAD_SHA" \
+            --title "OpenCode ${VERSION} (build ${REVISION})" \
+            --notes "Automatically built from upstream [opencode v${VERSION}](https://github.com/anomalyco/opencode/releases/tag/v${VERSION}).
+
+- Image: \`$base:$VERSION-r$REVISION\` (immutable)
+- Also updated: \`$base:$VERSION\`, \`$base:latest\`
+- Digest: $digest
+
+Successful: image build and full CI test suite passed upstream-complete."
+          printf 'Promoted %s -r%s and updated latest.\n' "$VERSION" "$REVISION" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report failure as an issue
+        if: failure() && steps.version.outputs.upstream != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const ver = process.env.VERSION;
+            const title = `OpenCode upstream release ${ver} failed`;
+            const { data: existing } = await github.rest.issues.listForRepo({
+              owner: context.repo.owner, repo: context.repo.repo,
+              state: 'open', labels: ['auto-release'],
+            });
+            if (existing.some(i => i.title === title)) return;
+            await github.rest.issues.create({
+              owner: context.repo.owner, repo: context.repo.repo,
+              title, labels: ['auto-release'],
+              body: 'Automatic build/test of the new upstream release failed. See the failed workflow run for details.\n\nRun: https://github.com/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId,
+            });
+        env:
+          VERSION: ${{ steps.version.outputs.upstream }}

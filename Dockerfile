@@ -19,9 +19,11 @@ RUN test "$TARGETARCH" = amd64 \
 FROM debian:trixie-slim
 
 ARG OPENCODE_VERSION=2.6.6
+ARG OPENCODE_REVISION=r0
 LABEL org.opencontainers.image.title="OpenCode on Debian" \
       org.opencontainers.image.source="https://github.com/FirbyKirby/opencode-dev" \
-      org.opencontainers.image.version="${OPENCODE_VERSION}"
+      org.opencontainers.image.version="${OPENCODE_VERSION}" \
+      org.opencontainers.image.revision="${OPENCODE_REVISION}"
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
