@@ -1,6 +1,6 @@
 # Unraid and GitHub acceptance checklist
 
-CI validates the image, native builds, tool restoration, sibling projects, and backup/rollback on hosted runners. The checks below require your live Unraid host and a dedicated test GitHub identity, so run them manually before the first public stable release.
+CI validates the image, native builds, tool restoration, sibling projects, and backup/rollback on hosted runners. New upstream OpenCode versions are published automatically only after that CI suite passes (`docs/RELEASING.md`); this checklist covers the live Unraid checks that CI cannot run and the checks you use before relying on an automatic release.
 
 ## 1. Publish a tested candidate image
 

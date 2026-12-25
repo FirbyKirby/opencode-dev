@@ -8,10 +8,9 @@ development agent needs, while keeping the persistent setup simple and secure.
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Build](https://github.com/FirbyKirby/opencode-dev/actions/workflows/build-test.yml/badge.svg)
 
-> **Status:** under development. Phases 1–3 CI and automated review are
-> complete; live Unraid acceptance and publication are pending. See
-> [docs/PLAN.md](docs/PLAN.md) for the roadmap and
-> [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for the release checklist.
+> **Status:** Phases 1–3 complete and accepted on Unraid (7.4.1). Phase 4
+> release automation is in progress. See [docs/PLAN.md](docs/PLAN.md) for the
+> roadmap and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for the release checklist.
 
 ## Features
 
@@ -117,15 +116,18 @@ CI on GitHub-hosted runners builds the `linux/amd64` image and runs:
 - native builds, Python C extension, `uv`/`uvx`, `node-gyp`, sibling projects,
   and backup/rollback continuity.
 
-Releasing is deliberate: a validated image must first be promoted to a
-`-rcN` candidate tag, then tested on Unraid against
-[docs/ACCEPTANCE.md](docs/ACCEPTANCE.md), before stable version tags are
-published. See [docs/PLAN.md](docs/PLAN.md) for the release and versioning
-policy.
+Releasing is automated end to end for new upstream OpenCode versions:
+[`upstream-release.yml`](.github/workflows/upstream-release.yml) bumps the
+version, builds, and runs the full test suite, then (only on green) promotes
+the tested digest to `<upstream>-rN`, `<upstream>`, and `latest`, and files a
+GitHub Release. Failures open an issue and leave `latest` untouched. Manual
+`-rcN` candidates still exist for testing same-version image changes. See
+[docs/RELEASING.md](docs/RELEASING.md) and [docs/PLAN.md](docs/PLAN.md).
 
 ## Documentation
 
 - [docs/PLAN.md](docs/PLAN.md) — architecture, phases, release policy
+- [docs/RELEASING.md](docs/RELEASING.md) — release and versioning runbook
 - [docs/UNRAID.md](docs/UNRAID.md) — Unraid template installation
 - [docs/TOOLS.md](docs/TOOLS.md) — `devtool` reference and recovery
 - [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) — release checklist

@@ -1,0 +1,254 @@
+name: Upstream release
+
+on:
+  schedule:
+    # Daily, early UTC morning; also dispatch manually.
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: Build and release the current upstream version even if it is already published
+        required: false
+        type: boolean
+        default: false
+
+# Only one automatic release may run at a time.
+concurrency:
+  group: upstream-release
+  cancel-in-progress: false
+
+jobs:
+  build-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      packages: read
+    outputs:
+      upstream: ${{ steps.version.outputs.upstream }}
+      revision: ${{ steps.revision.outputs.revision }}
+    env:
+      OWNER: FirbyKirby
+      REPO: opencode-dev
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Determine the latest stable upstream version
+        id: version
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          FORCE: ${{ inputs.force }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json, os, re, subprocess
+
+          def sh(*args, check=True):
+              return subprocess.run(args, check=check, capture_output=True, text=True)
+
+          def out(key, value):
+              with open(os.environ["GITHUB_OUTPUT"], "a") as handle:
+                  handle.write(f"{key}={value}\n")
+
+          latest = json.loads(sh("gh", "api", "repos/anomalyco/opencode/releases/latest").stdout)
+          upstream = latest["tag_name"].lstrip("v")
+          if not re.fullmatch(r"\d+\.\d+\.\d+", upstream):
+              print(f"::warning::Unexpected upstream tag {upstream!r}; skipping.")
+              raise SystemExit(0)
+
+          current = (sh("sed", "-n", "s/^ARG OPENCODE_VERSION=//p", "Dockerfile").stdout.splitlines() or [""])[0]
+          is_newer = bool(re.fullmatch(r"\d+\.\d+\.\d+", current)) and \
+              tuple(map(int, upstream.split("."))) > tuple(map(int, current.split(".")))
+          force = os.environ.get("FORCE", "false") == "true"
+
+          if not (force or is_newer):
+              print("No newer stable OpenCode release; nothing to do.")
+              raise SystemExit(0)
+
+          out("upstream", upstream)
+          print(f"Targeting {upstream}{' (forced)' if force else ''}.")
+          PY
+
+      - name: Compute the next derivative revision from existing tags
+        id: revision
+        if: steps.version.outputs.upstream != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VERSION: ${{ steps.version.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u x-access-token --password-stdin
+          owner_lower=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          base="ghcr.io/$owner_lower/$REPO"
+          existing=0
+          for candidate in $(seq 1 99); do
+            output=$(docker manifest inspect "$base:$VERSION-r$candidate" 2>&1) || {
+              case "$output" in
+                *"no such manifest"*|*"manifest unknown"*|*"not found"*|*404*)
+                  break ;;
+                *)
+                  echo "Unable to check $base:$VERSION-r$candidate: $output" >&2
+                  exit 1 ;;
+              esac
+            }
+            existing=$candidate
+          done
+          revision=$((existing + 1))
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "Looking for the first free revision of $VERSION (found $existing)."
+
+      - name: Build and test the new image
+        if: steps.version.outputs.upstream != ''
+        run: |
+          docker build --platform linux/amd64 \
+            --build-arg "OPENCODE_VERSION=${{ steps.version.outputs.upstream }}" \
+            --build-arg "OPENCODE_REVISION=r${{ steps.revision.outputs.revision }}" \
+            --tag opencode-rel:tested .
+          sh tests/smoke.sh opencode-rel:tested
+          sh tests/persistence.sh opencode-rel:tested
+          sh tests/workflows.sh opencode-rel:tested
+
+      - name: Save the tested image
+        if: steps.version.outputs.upstream != ''
+        run: docker save opencode-rel:tested | gzip -1 > tested-image.tar.gz
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.version.outputs.upstream != ''
+        with:
+          name: tested-image
+          path: tested-image.tar.gz
+          retention-days: 2
+
+  publish:
+    needs: build-test
+    if: needs.build-test.result == 'success' && needs.build-test.outputs.upstream != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    env:
+      OWNER: FirbyKirby
+      REPO: opencode-dev
+      VERSION: ${{ needs.build-test.outputs.upstream }}
+      REVISION: ${{ needs.build-test.outputs.revision }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tested-image
+
+      - name: Load, inspect, and verify the tested image
+        run: |
+          set -euo pipefail
+          gzip -dc tested-image.tar.gz | docker load
+          version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' opencode-rel:tested)
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' opencode-rel:tested)
+          expected=${VERSION%%-*}
+          test "$version" = "$expected" \
+            || { echo "Image version $version does not match $expected." >&2; exit 1; }
+          test "$revision" = "r$REVISION" \
+            || { echo "Image revision $revision does not match r$REVISION." >&2; exit 1; }
+
+      - name: Verify the immutable tag is not already published
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u x-access-token --password-stdin
+          owner_lower=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          base="ghcr.io/$owner_lower/$REPO"
+          immutable_tag="$VERSION-r$REVISION"
+          if docker manifest inspect "$base:$immutable_tag" >/dev/null 2>&1; then
+            echo "GHCR tag $base:$immutable_tag already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          if gh release view "$immutable_tag" --repo "$OWNER/$REPO" >/dev/null 2>&1; then
+            echo "GitHub release $immutable_tag already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          echo "immutable_checked=$immutable_tag" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Commit the version bump to main
+        id: bump
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          current=$(sed -n 's/^ARG OPENCODE_VERSION=//p' Dockerfile | head -1)
+          if [ "$current" != "$VERSION" ]; then
+            sed -i "s/^ARG OPENCODE_VERSION=.*/ARG OPENCODE_VERSION=$VERSION/" Dockerfile
+            git config user.name "opencode-dev bot"
+            git config user.email "opencode-dev[bot]@users.noreply.github.com"
+            git add Dockerfile
+            git commit -m "Track upstream OpenCode v${VERSION}"
+            git push origin HEAD:main
+          fi
+          echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Promote tags and publish a GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u x-access-token --password-stdin
+          owner_lower=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          base="ghcr.io/$owner_lower/$REPO"
+          immutable_tag="$VERSION-r$REVISION"
+
+          if gh release view "$immutable_tag" --repo "$OWNER/$REPO" >/dev/null 2>&1; then
+            echo "GitHub release $immutable_tag already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+
+          for tag in "$immutable_tag" "$VERSION" "latest"; do
+            docker tag opencode-rel:tested "$base:$tag"
+            docker push "$base:$tag"
+          done
+          digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$base:latest")
+
+          gh release create "$immutable_tag" --repo "$OWNER/$REPO" --target "${{ steps.bump.outputs.head_sha }}" \
+            --title "OpenCode ${VERSION} (build ${REVISION})" \
+            --notes "Automatically built from upstream [opencode v${VERSION}](https://github.com/anomalyco/opencode/releases/tag/v${VERSION}).
+
+- Image: \`$base:$immutable_tag\` (immutable)
+- Also updated: \`$base:$VERSION\`, \`$base:latest\`
+- Digest: $digest
+
+Successful: image build and the full CI test suite passed."
+          printf 'Promoted %s and updated latest.\n' "$immutable_tag" >> "$GITHUB_STEP_SUMMARY"
+
+  report-failure:
+    needs: [build-test, publish]
+    if: always() && (needs.build-test.result == 'failure' || needs.publish.result == 'failure')
+    runs-on: ubuntu-24.04
+    permissions:
+      issues: write
+    env:
+      VERSION: ${{ needs.build-test.outputs.upstream }}
+    steps:
+      - name: Open (or reuse) an auto-release issue
+        if: env.VERSION != ''
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            const ver = process.env.VERSION;
+            const title = `OpenCode upstream release ${ver} failed`;
+            const iterator = github.paginate.iterator(github.rest.issues.listForRepo, {
+              owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: ['auto-release'], per_page: 100,
+            });
+            for await (const { data } of iterator) {
+              if (data.some(i => i.title === title)) return;
+            }
+            await github.rest.issues.create({
+              owner: context.repo.owner, repo: context.repo.repo,
+              title, labels: ['auto-release'],
+              body: 'Automatic build/test of the new upstream release failed. See the failed workflow run for details.\n\nRun: https://github.com/' + context.repo.owner + '/' + context.repo.repo + '/actions/runs/' + context.runId,
+            });
