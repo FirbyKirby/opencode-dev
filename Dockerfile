@@ -21,11 +21,13 @@ FROM debian:trixie-slim
 ARG OPENCODE_VERSION=2.6.6
 ARG OPENCODE_REVISION=r0
 ARG OPENCODE_BASE_DIGEST=unknown
+ARG NODE_VERSION=24.24.0
 LABEL org.opencontainers.image.title="OpenCode on Debian" \
       org.opencontainers.image.source="https://github.com/FirbyKirby/opencode-dev" \
       org.opencontainers.image.version="${OPENCODE_VERSION}" \
       org.opencontainers.image.revision="${OPENCODE_REVISION}" \
-      org.opencontainers.image.base.digest="${OPENCODE_BASE_DIGEST}"
+      org.opencontainers.image.base.digest="${OPENCODE_BASE_DIGEST}" \
+      org.opencontainers.image.node.version="${NODE_VERSION}"
 
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -57,10 +59,13 @@ COPY --chmod=0755 scripts/devtool.py /usr/local/bin/devtool
 RUN install -d /var/lib/opencode-image \
     && cat /proc/sys/kernel/random/uuid > /var/lib/opencode-image/build-id
 
+# The final stage needs NODE_VERSION for the ENV default below; the downloads
+# stage pins the actual archive. Mirror the value here.
 ENV HOME=/home/opencode \
     SHELL=/bin/bash \
     LANG=C.UTF-8 \
     EDITOR=nano \
+    OPENCODE_NODE_VERSION=${NODE_VERSION} \
     BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 \
     PATH=/opt/node/bin:$PATH \
     XDG_CACHE_HOME=/var/cache/opencode-image \

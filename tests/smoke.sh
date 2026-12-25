@@ -87,7 +87,7 @@ run_fixture bash -ec '
     "$TMPDIR/pip-test/bin/python" -m pip --version
     uv venv --no-python-downloads --python /usr/bin/python3 "$TMPDIR/uv-test"
     "$TMPDIR/uv-test/bin/python" -c "import sys; assert sys.version_info.major == 3"
-    node -e "if (Number(process.versions.node.split(\".\")[0]) !== 24) process.exit(1)"
+    test "$(node --version)" = "v$OPENCODE_NODE_VERSION"
     mkdir "$TMPDIR/build-fixture"
     cd "$TMPDIR/build-fixture"
     printf "%s\n" "cmake_minimum_required(VERSION 3.20)" "project(smoke C)" \

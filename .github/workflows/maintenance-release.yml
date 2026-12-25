@@ -58,9 +58,17 @@ jobs:
           latest_gh=$(gh api repos/cli/cli/releases/latest --jq '.tag_name' | sed 's/^v//')
           latest_uv=$(gh api repos/astral-sh/uv/releases/latest --jq '.tag_name')
           latest_node=$(curl -fsSL https://nodejs.org/dist/index.json | jq -r '[.[] | select(.lts != false)][0].version' | tr -d 'v')
+          for tool_version in "$latest_gh" "$latest_uv" "$latest_node"; do
+            printf '%s' "$tool_version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' \
+              || { echo "Unexpected tracked tool version: [$tool_version]" >&2; exit 1; }
+            case "$tool_version" in *$'\n'*) echo 'Unexpected line break in tool version.' >&2; exit 1 ;; esac
+          done
 
           printf '%s' "$GH_TOKEN" | docker login ghcr.io -u x-access-token --password-stdin
           base_digest=$(docker pull debian:trixie-slim >/dev/null && docker image inspect --format '{{index .RepoDigests 0}}' debian:trixie-slim)
+          case "$base_digest" in *@sha256:*) ;; *) echo "Unexpected Debian digest: $base_digest" >&2; exit 1 ;; esac
+          printf '%s' "${base_digest##*@sha256:}" | grep -Eq '^[0-9a-f]{64}$' \
+            || { echo "Unexpected Debian digest: $base_digest" >&2; exit 1; }
           if docker pull "$IMAGE:latest" >/dev/null 2>&1; then
             prev_base=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.base.digest"}}' "$IMAGE:latest" 2>/dev/null || echo absent)
           else
@@ -190,10 +198,15 @@ jobs:
           sed -i "s/^ARG GH_VERSION=.*/ARG GH_VERSION=$GH_ARG/" Dockerfile
           sed -i "s/^ARG UV_VERSION=.*/ARG UV_VERSION=$UV_ARG/" Dockerfile
           sed -i "s/^ARG NODE_VERSION=.*/ARG NODE_VERSION=$NODE_ARG/" Dockerfile
+          if git diff --quiet -- Dockerfile; then
+            echo "No Dockerfile changes to commit."
+            echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           git config user.name "opencode-dev bot"
           git config user.email "opencode-dev[bot]@users.noreply.github.com"
           git add Dockerfile
-          git commit -m "Refresh Debian base and tracked tools (gh $GH_ARG, uv $UV_ARG, node $NODE_ARG)" || true
+          git commit -m "Refresh Debian base and tracked tools (gh $GH_ARG, uv $UV_ARG, node $NODE_ARG)"
           git push origin HEAD:main
           echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
