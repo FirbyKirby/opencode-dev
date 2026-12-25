@@ -27,6 +27,7 @@ jobs:
     outputs:
       upstream: ${{ steps.version.outputs.upstream }}
       revision: ${{ steps.revision.outputs.revision }}
+      base_digest: ${{ steps.build_digest.outputs.digest }}
     env:
       OWNER: FirbyKirby
       REPO: opencode-dev
@@ -147,6 +148,7 @@ jobs:
       REPO: opencode-dev
       VERSION: ${{ needs.build-test.outputs.upstream }}
       REVISION: ${{ needs.build-test.outputs.revision }}
+      BASE_DIGEST: ${{ needs.build-test.outputs.base_digest }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
@@ -221,12 +223,18 @@ jobs:
           done
           digest=$(docker image inspect --format "{{index .RepoDigests 0}}" "$base:$immutable_tag")
 
+          gh_arg=$(sed -n 's/^ARG GH_VERSION=//p' Dockerfile | head -1)
+          uv_arg=$(sed -n 's/^ARG UV_VERSION=//p' Dockerfile | head -1)
+          node_arg=$(sed -n 's/^ARG NODE_VERSION=//p' Dockerfile | head -1)
+
           cat > release-notes.md <<EOF
           Automatically built from upstream opencode v${VERSION} (https://github.com/anomalyco/opencode/releases/tag/v${VERSION}).
 
           - Image: ${base}:${immutable_tag} (immutable)
           - Also updated: ${VERSION} and latest
           - Digest: ${digest}
+          - Debian base: debian@sha256:${BASE_DIGEST##*@sha256:}
+          - Tools: gh ${gh_arg} / uv ${uv_arg} / node ${node_arg}
 
           Successful: image build and the full CI test suite passed.
           EOF

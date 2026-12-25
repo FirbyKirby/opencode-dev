@@ -49,6 +49,18 @@ checks run during the image build and if a future gh/uv/Node fails on this base
 `gh` authenticated API path is covered by the Unraid acceptance checklist, not
 by CI, since the running container has no credential.
 
+## Release notes content
+
+- **Upstream releases** (GitHub Releases) record, for reproducibility: the
+  upstream version and changelog link, the immutable image path, the moving
+  aliases, the image digest, the **Debian base digest** used, and the pinned
+  **gh / uv / Node** versions.
+- **Maintenance runs** do not create new Releases; instead they refresh the
+  *existing* GitHub Release for that upstream version, updating a
+  `<!-- maintenance -->` block that records the newest `-rN`, the Debian base
+  digest, and the tool versions of the latest refresh. This keeps the Releases
+  tab clean while making every automatic build self-describing.
+
 Keep your Unraid template pointed at `latest` if you want updates automatically.
 Rolling back means selecting a previous `-rN` tag/digest; the moving `latest`
 alias never moves backward by itself.

@@ -210,7 +210,7 @@ jobs:
           git push origin HEAD:main
           echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Promote tags (no GitHub Release for maintenance)
+      - name: Promote tags and refresh the release body
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -223,6 +223,29 @@ jobs:
             docker tag opencode-maint:tested "$base:$tag"
             docker push "$base:$tag"
           done
+          digest=$(docker image inspect --format "{{index .RepoDigests 0}}" "$base:$immutable_tag")
+
+          existing=
+          for tag in $(gh release list --repo "$OWNER/$REPO" --limit 100 --json tagName --jq ".[].tagName"); do
+            case "$tag" in "$VERSION"-r*) existing=$tag; break ;; esac
+          done
+
+          if [ -n "$existing" ]; then
+            body=$(gh release view "$existing" --repo "$OWNER/$REPO" --json body --jq ".body")
+            block=$(printf '%s\n' '<!-- maintenance -->' "**Latest maintenance refresh:** \`${immutable_tag}\` · Debian base \`debian@sha256:${BASE_DIGEST##*@sha256:}\` · tools: gh ${GH_ARG} / uv ${UV_ARG} / node ${NODE_ARG}" '<!-- /maintenance -->')
+            updated=$(printf '%s' "$body" | awk -v block="$block" '
+              $0 == "<!-- maintenance -->" { skip = 1; print block; next }
+              $0 == "<!-- /maintenance -->" { skip = 0; next }
+              !skip
+            ')
+            if ! printf '%s' "$updated" | grep -q '<!-- maintenance -->'; then
+              printf '%s\n\n%s\n' "$updated" "$block" > release-notes.md
+            else
+              printf '%s\n' "$updated" > release-notes.md
+            fi
+            gh release edit "$existing" --repo "$OWNER/$REPO" --notes-file release-notes.md
+          fi
+
           printf 'Maintenance refresh published as %s (tags only).\n' "$immutable_tag" >> "$GITHUB_STEP_SUMMARY"
 
   report-failure:
