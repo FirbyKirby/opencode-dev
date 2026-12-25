@@ -85,11 +85,16 @@ jobs:
           base="ghcr.io/$owner_lower/$REPO"
           existing=0
           for candidate in $(seq 1 99); do
-            if docker manifest inspect "$base:$VERSION-r$candidate" >/dev/null 2>&1; then
-              existing=$candidate
-            else
-              break
-            fi
+            output=$(docker manifest inspect "$base:$VERSION-r$candidate" 2>&1) || {
+              case "$output" in
+                *"no such manifest"*|*"manifest unknown"*|*"not found"*|*404*)
+                  break ;;
+                *)
+                  echo "Unable to check $base:$VERSION-r$candidate: $output" >&2
+                  exit 1 ;;
+              esac
+            }
+            existing=$candidate
           done
           revision=$((existing + 1))
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
@@ -140,14 +145,36 @@ jobs:
         with:
           name: tested-image
 
-      - name: Load and inspect the tested image
+      - name: Load, inspect, and verify the tested image
         run: |
           set -euo pipefail
           gzip -dc tested-image.tar.gz | docker load
           version=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.version"}}' opencode-rel:tested)
+          revision=$(docker image inspect --format '{{index .Config.Labels "org.opencontainers.image.revision"}}' opencode-rel:tested)
           expected=${VERSION%%-*}
           test "$version" = "$expected" \
             || { echo "Image version $version does not match $expected." >&2; exit 1; }
+          test "$revision" = "r$REVISION" \
+            || { echo "Image revision $revision does not match r$REVISION." >&2; exit 1; }
+
+      - name: Verify the immutable tag is not already published
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u x-access-token --password-stdin
+          owner_lower=$(printf '%s' "$OWNER" | tr '[:upper:]' '[:lower:]')
+          base="ghcr.io/$owner_lower/$REPO"
+          immutable_tag="$VERSION-r$REVISION"
+          if docker manifest inspect "$base:$immutable_tag" >/dev/null 2>&1; then
+            echo "GHCR tag $base:$immutable_tag already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          if gh release view "$immutable_tag" --repo "$OWNER/$REPO" >/dev/null 2>&1; then
+            echo "GitHub release $immutable_tag already exists; refusing to overwrite." >&2
+            exit 1
+          fi
+          echo "immutable_checked=$immutable_tag" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Commit the version bump to main
         id: bump
@@ -217,8 +244,8 @@ Successful: image build and the full CI test suite passed."
             const iterator = github.paginate.iterator(github.rest.issues.listForRepo, {
               owner: context.repo.owner, repo: context.repo.repo, state: 'open', labels: ['auto-release'], per_page: 100,
             });
-            for await (const page of iterator) {
-              if (page.some(i => i.title === title)) return;
+            for await (const { data } of iterator) {
+              if (data.some(i => i.title === title)) return;
             }
             await github.rest.issues.create({
               owner: context.repo.owner, repo: context.repo.repo,

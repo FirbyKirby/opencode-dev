@@ -9,16 +9,17 @@ This page describes the automation and what you as the operator need to know.
 
 1. **Detect:** compare the newest stable `anomalyco/opencode` release with the
    `OPENCODE_VERSION` pinned in the Dockerfile.
-2. **Bump:** if newer, commit the version bump to `main` and build that commit.
-3. **Build + test:** build the `linux/amd64` image with the new version and run
-   the full suite (smoke, persistence/recipes, native builds/workflows).
-4. **Publish (only if all tests pass):**
+2. **Build + test:** build the `linux/amd64` image with the new version and run
+   the full suite (smoke, persistence/recipes, native builds/workflows). The
+   tested image is saved as a CI artifact.
+3. **Publish (only if all tests pass):** commit the version bump to `main`
+   (unless already at that version), then push:
    - `ghcr.io/firbykirby/opencode-dev:<upstream>-rN` (immutable; `N` = next
      revision for that upstream version),
    - `ghcr.io/firbykirby/opencode-dev:<upstream>` (moves within that version),
    - `ghcr.io/firbykirby/opencode-dev:latest` (moves),
-   - a GitHub Release in this repository named `<upstream>-rN` pointing at the
-     exact tested digest.
+   - a GitHub Release named `<upstream>-rN` created at the bumped commit,
+     whose notes record the exact tested image digest.
 
 If the build or any test fails, nothing is published and `latest` is untouched;
 a GitHub issue is opened (label `auto-release`) and GitHub's normal failed-run
