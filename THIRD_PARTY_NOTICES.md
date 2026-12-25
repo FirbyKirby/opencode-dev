@@ -14,6 +14,7 @@ for packages installed from Debian repositories.
 | GitHub CLI (cli/cli) | pinned `GH_VERSION` in the Dockerfile | MIT | `/usr/share/licenses/gh/` in the image |
 | uv (astral-sh/uv) | pinned `UV_VERSION` in the Dockerfile | MIT OR Apache-2.0 | `LICENSES/uv-LICENSE-*.txt` and `/usr/share/licenses/uv/` in the image |
 | Node.js (nodejs.org) | pinned `NODE_VERSION` in the Dockerfile | MIT (with third-party notices) | `/usr/share/licenses/node/` in the image |
+| OpenCode logo (template icon) | `unraid/opencode.png`, sourced from the official OpenCode project branding | © OpenCode project / Anomaly | Used for identification in the Unraid template only |
 | ripgrep, fd-find, jq, fzf, sqlite3, and Debian packages | Debian trixie repositories | See each package | `/usr/share/doc/<package>/copyright` in the image |
 
 Debian package archives and their license metadata are fetched from official

@@ -9,6 +9,8 @@ assert root.findtext('Repository') == 'ghcr.io/firbykirby/opencode-dev:latest'
 assert root.findtext('Network') == 'bridge'
 assert root.findtext('Privileged') == 'false'
 assert root.findtext('WebUI') == 'http://[IP]:[PORT:4096]/'
+icon = root.findtext('Icon') or ''
+assert icon.startswith('https://') and root.find('Icon') is not None
 for tag in ('ExtraParams', 'PostArgs', 'Data', 'Networking', 'Environment'):
     assert root.find(tag) is None, f'Unexpected deployment override: {tag}'
 configs = root.findall('Config')

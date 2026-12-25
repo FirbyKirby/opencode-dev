@@ -9,6 +9,7 @@
   <Project>https://github.com/FirbyKirby/opencode-dev</Project>
   <Overview>OpenCode on Debian. Set a unique password and choose your projects directory. You can change the name, ports, and host paths in Unraid.</Overview>
   <Category>Tools:</Category>
+  <Icon>https://raw.githubusercontent.com/FirbyKirby/opencode-dev/main/unraid/opencode.png</Icon>
   <WebUI>http://[IP]:[PORT:4096]/</WebUI>
   <Config Name="Web UI Port" Target="4096" Default="4096" Mode="tcp" Type="Port" Display="always" Required="true" Mask="false" Description="Host port for the authenticated OpenCode web interface.">4096</Config>
   <Config Name="Private OpenCode Home" Target="/home/opencode" Default="/mnt/user/appdata/opencode" Mode="rw" Type="Path" Display="always" Required="true" Mask="false" Description="Dedicated appdata directory. Contains credentials, settings, and sessions; do not share with another instance.">/mnt/user/appdata/opencode</Config>
