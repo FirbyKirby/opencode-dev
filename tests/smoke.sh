@@ -67,9 +67,15 @@ run_fixture bash -ec '
     done
     test ! -e /var/run/docker.sock
     case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) ;; *) exit 1 ;; esac
-    curl -fsSL https://api.github.com/repos/anomalyco/opencode/releases/latest \
-        | jq -er ".tag_name | sub(\"^v\"; \"\")" \
-        | grep -Eq "^[0-9]+\.[0-9]+\.[0-9]+$"
+    if curl -fsSL https://api.github.com/repos/anomalyco/opencode/releases/latest > "$TMPDIR/upstream.json" 2>/dev/null; then
+        jq -er ".tag_name | sub(\"^v\"; \"\")" "$TMPDIR/upstream.json" | grep -Eq "^[0-9]+\.[0-9]+\.[0-9]+$"
+    else
+        rate=$(curl -sS -o /dev/null -w "%{http_code}" https://api.github.com/repos/anomalyco/opencode/releases/latest 2>/dev/null)
+        case "$rate" in
+            403|429) echo "GitHub API rate limited (HTTP $rate); skipping the online check." ;;
+            *) echo "GitHub API unreachable (HTTP $rate)." >&2; exit 1 ;;
+        esac
+    fi
     if [ -n "${GH_TEST_TOKEN:-}" ]; then
         GH_TOKEN="$GH_TEST_TOKEN" gh api repos/anomalyco/opencode/releases/latest --jq ".tag_name" >/dev/null
     fi
