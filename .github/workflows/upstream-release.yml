@@ -13,8 +13,9 @@ on:
         default: false
 
 # Only one automatic release may run at a time.
+# Only one automatic release may run at a time (shared with maintenance-release).
 concurrency:
-  group: upstream-release
+  group: image-release
   cancel-in-progress: false
 
 jobs:

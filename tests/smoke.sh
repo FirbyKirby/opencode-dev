@@ -67,6 +67,8 @@ run_fixture bash -ec '
     done
     test ! -e /var/run/docker.sock
     case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) ;; *) exit 1 ;; esac
+    gh api repos/anomalyco/opencode/releases/latest --jq '.tag_name' > "$TMPDIR/gh-upstream"
+    grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$' "$TMPDIR/gh-upstream"
     sudo -n true
     touch /workspace/owned-by-runtime-user
     git init -q /workspace/first

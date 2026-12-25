@@ -116,11 +116,11 @@ CI on GitHub-hosted runners builds the `linux/amd64` image and runs:
 - native builds, Python C extension, `uv`/`uvx`, `node-gyp`, sibling projects,
   and backup/rollback continuity.
 
-Releasing is automated end to end for new upstream OpenCode versions:
-[`upstream-release.yml`](.github/workflows/upstream-release.yml) bumps the
-version, builds, and runs the full test suite, then (only on green) promotes
-the tested digest to `<upstream>-rN`, `<upstream>`, and `latest`, and files a
-GitHub Release. Failures open an issue and leave `latest` untouched. Manual
+Releasing is automated end to end for new upstream OpenCode versions
+(`upstream-release.yml`), and a weekly maintenance workflow refreshes the
+Debian base plus pinned `gh`/`uv`/Node tooling (tags only, no Release spam).
+Both promote only tested digests and never overwrite an immutable `-rN`;
+failures open an `auto-release` issue and leave `latest` untouched. Manual
 `-rcN` candidates still exist for testing same-version image changes. See
 [docs/RELEASING.md](docs/RELEASING.md) and [docs/PLAN.md](docs/PLAN.md).
 
