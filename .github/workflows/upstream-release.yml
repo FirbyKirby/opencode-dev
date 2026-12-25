@@ -205,19 +205,7 @@ jobs:
           fi
           echo "head_sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
-      - name: Write release notes
-        run: |
-          cat > release-notes.md <<EOF
-          Automatically built from upstream opencode v${VERSION} (https://github.com/anomalyco/opencode/releases/tag/v${VERSION}).
-
-          - Image: ghcr.io/firbykirby/opencode-dev:${VERSION}-r${REVISION} (immutable)
-          - Also updated: ${VERSION}, latest
-          - Digest: recorded below
-
-          Successful: image build and the full CI test suite passed.
-          EOF
-
-      - name: Promote tags and publish a GitHub Release
+      - name: Promote tags and write release notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -231,8 +219,17 @@ jobs:
             docker tag opencode-rel:tested "$base:$tag"
             docker push "$base:$tag"
           done
-          digest=$(docker image inspect --format "{{index .RepoDigests 0}}" "$base:latest")
-          sed -i "s/recorded below/$digest/" release-notes.md
+          digest=$(docker image inspect --format "{{index .RepoDigests 0}}" "$base:$immutable_tag")
+
+          cat > release-notes.md <<EOF
+          Automatically built from upstream opencode v${VERSION} (https://github.com/anomalyco/opencode/releases/tag/v${VERSION}).
+
+          - Image: ${base}:${immutable_tag} (immutable)
+          - Also updated: ${VERSION} and latest
+          - Digest: ${digest}
+
+          Successful: image build and the full CI test suite passed.
+          EOF
 
           gh release create "$immutable_tag" --repo "$OWNER/$REPO" --target "${{ steps.bump.outputs.head_sha }}" \
             --title "OpenCode ${VERSION} (build ${REVISION})" \
