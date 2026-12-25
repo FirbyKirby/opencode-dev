@@ -101,12 +101,23 @@ jobs:
           echo "revision=$revision" >> "$GITHUB_OUTPUT"
           echo "Looking for the first free revision of $VERSION (found $existing)."
 
+      - name: Resolve the fresh Debian base digest
+        if: steps.version.outputs.upstream != ''
+        id: build_digest
+        run: |
+          digest=$(docker pull debian:trixie-slim >/dev/null && docker image inspect --format '{{index .RepoDigests 0}}' debian:trixie-slim)
+          case "$digest" in *@sha256:*) ;; *) echo "Unexpected Debian digest: $digest" >&2; exit 1 ;; esac
+          printf '%s' "${digest##*@sha256:}" | grep -Eq '^[0-9a-f]{64}$' \
+            || { echo "Unexpected Debian digest: $digest" >&2; exit 1; }
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
       - name: Build and test the new image
         if: steps.version.outputs.upstream != ''
         run: |
           docker build --platform linux/amd64 \
             --build-arg "OPENCODE_VERSION=${{ steps.version.outputs.upstream }}" \
             --build-arg "OPENCODE_REVISION=r${{ steps.revision.outputs.revision }}" \
+            --build-arg "OPENCODE_BASE_DIGEST=${{ steps.build_digest.outputs.digest }}" \
             --tag opencode-rel:tested .
           sh tests/smoke.sh opencode-rel:tested
           sh tests/persistence.sh opencode-rel:tested
