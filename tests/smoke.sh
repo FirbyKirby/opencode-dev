@@ -43,12 +43,31 @@ grep -q '/workspace is not writable' "$fixture/readonly-workspace"
 if run_fixture opencode serve --stdio > "$fixture/stdio-transport" 2>&1; then
     echo 'Startup unexpectedly accepted the stdio transport.' >&2; exit 1
 fi
-grep -q 'stdio transport is not supported' "$fixture/stdio-transport"
+expect_in 'the stdio transport is refused' 'stdio transport is not supported' "$fixture/stdio-transport"
 
 # Managed service startup: status lines, password synchronisation, argument
 # rewriting, and unusable configurations. `serve --help` reaches the same
 # entrypoint path without binding a port, and no fixture opens a tunnel.
-dry_serve() {
+# Every check here fails with what it looked for and a redacted excerpt.
+excerpt() {
+    printf '  --- %s ---\n' "$1" >&2
+    sed -n '1,25p' "$1" | sed -E 's/[A-Za-z0-9_.-]{20,}/<redacted>/g' | cut -c1-160 >&2
+}
+expect_in() {  # expect_in <label> <pattern> <file>
+    if grep -q -- "$2" "$3"; then return 0; fi
+    echo "Smoke check failed: $1" >&2
+    echo "  expected in $3: $2" >&2
+    excerpt "$3"
+    exit 1
+}
+expect_absent() {  # expect_absent <label> <pattern> <file>
+    if grep -q -- "$2" "$3"; then
+        echo "Smoke check failed: $1 (unexpectedly found: $2)" >&2
+        excerpt "$3"
+        exit 1
+    fi
+}
+run_dry_serve() {  # run_dry_serve <home> <output> [docker env args...]
     dry_home=$1 dry_output=$2
     shift 2
     docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 "$@" \
@@ -56,23 +75,35 @@ dry_serve() {
         --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
         "$image" opencode serve --help > "$dry_output" 2>&1
 }
-stored_password_is() {
+dry_serve() {  # must start cleanly
+    if run_dry_serve "$@"; then return 0; fi
+    echo "Smoke check failed: managed startup exited non-zero ($1)" >&2
+    excerpt "$2"
+    exit 1
+}
+dry_serve_fails() {  # must refuse to start
+    if run_dry_serve "$@"; then
+        echo "Smoke check failed: startup unexpectedly succeeded ($1)" >&2
+        excerpt "$2"
+        exit 1
+    fi
+}
+stored_password_is() {  # stored_password_is <home> <expected>
     docker run --rm --entrypoint sh --mount "type=bind,src=$1,dst=/home/opencode" "$image" -ec \
-        "test \"\$(jq -r .password /home/opencode/.config/opencode/service.json)\" = $2"
+        "test \"\$(jq -r .password /home/opencode/.config/opencode/service.json)\" = $2" \
+        || { echo "Smoke check failed: the stored service password in $1 is not $2" >&2; exit 1; }
 }
 
 mkdir "$fixture/managed-home"
 sudo chown "$uid:$gid" "$fixture/managed-home"
 dry_serve "$fixture/managed-home" "$fixture/managed-first" -e OPENCODE_PASSWORD=smoke-managed-password
-grep -q 'mode=managed' "$fixture/managed-first"
-grep -q 'listening on 0.0.0.0:4096' "$fixture/managed-first"
-grep -q 'password: set from OPENCODE_PASSWORD' "$fixture/managed-first"
-grep -q 'service configuration: created' "$fixture/managed-first"
-grep -q 'remote pairing: disabled' "$fixture/managed-first"
-grep -q 'tools: manifest skipped (recovery mode)' "$fixture/managed-first"
-if grep -q 'remote tunnel:' "$fixture/managed-first"; then
-    echo 'The remote probe spoke with remote pairing disabled.' >&2; exit 1
-fi
+expect_in 'the mode is reported' 'mode=managed' "$fixture/managed-first"
+expect_in 'the listen address is reported' 'listening on 0.0.0.0:4096' "$fixture/managed-first"
+expect_in 'the password is stored from the environment' 'password: set from OPENCODE_PASSWORD' "$fixture/managed-first"
+expect_in 'the configuration is created' 'service configuration: created' "$fixture/managed-first"
+expect_in 'the pairing state is reported' 'remote pairing: disabled' "$fixture/managed-first"
+expect_in 'the tool manifest state is reported' 'tools: manifest skipped (recovery mode)' "$fixture/managed-first"
+expect_absent 'the probe stays quiet with pairing disabled' 'remote tunnel:' "$fixture/managed-first"
 stored_password_is "$fixture/managed-home" smoke-managed-password
 
 managed_config="$fixture/managed-home/.config/opencode/service.json"
@@ -80,20 +111,22 @@ managed_config="$fixture/managed-home/.config/opencode/service.json"
 # them with sudo like the other fixture checks do.
 before=$(sudo stat -c '%i:%Y' "$managed_config")
 dry_serve "$fixture/managed-home" "$fixture/managed-second" -e OPENCODE_PASSWORD=smoke-managed-password
-grep -q 'password: unchanged' "$fixture/managed-second"
-test "$(sudo stat -c '%i:%Y' "$managed_config")" = "$before"
+expect_in 'an identical password is left alone' 'password: unchanged' "$fixture/managed-second"
+if [ "$(sudo stat -c '%i:%Y' "$managed_config")" != "$before" ]; then
+    echo 'Smoke check failed: an unchanged start rewrote the service configuration.' >&2; exit 1
+fi
 
 dry_serve "$fixture/managed-home" "$fixture/managed-third" -e OPENCODE_PASSWORD=smoke-managed-rotated
-grep -q 'password: replaced from OPENCODE_PASSWORD (paired clients must sign in again)' "$fixture/managed-third"
+expect_in 'a changed password is replaced' 'password: replaced from OPENCODE_PASSWORD (paired clients must sign in again)' "$fixture/managed-third"
 stored_password_is "$fixture/managed-home" smoke-managed-rotated
 
 dry_serve "$fixture/managed-home" "$fixture/managed-fourth"
-grep -q 'password: using the stored service password' "$fixture/managed-fourth"
+expect_in 'the stored password is kept without the environment' 'password: using the stored service password' "$fixture/managed-fourth"
 
 mkdir "$fixture/managed-empty"
 sudo chown "$uid:$gid" "$fixture/managed-empty"
 dry_serve "$fixture/managed-empty" "$fixture/managed-fifth"
-grep -q 'password: OpenCode will generate one' "$fixture/managed-fifth"
+expect_in 'a generated password is announced' 'password: OpenCode will generate one' "$fixture/managed-fifth"
 
 # Any `opencode serve` becomes --service; prove the rewrite with a stand-in
 # binary earlier on PATH than the real one.
@@ -105,13 +138,15 @@ docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
     --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
     --mount "type=bind,src=$fixture/fakebin,dst=/opt/node/bin" \
     "$image" opencode serve --hostname 127.0.0.1 --port 4099 > "$fixture/managed-argv" 2>&1
-grep -q 'argv: opencode serve --service --hostname 127.0.0.1 --port 4099' "$fixture/managed-argv"
+expect_in 'a plain serve command becomes --service' \
+    'argv: opencode serve --service --hostname 127.0.0.1 --port 4099' "$fixture/managed-argv"
 
 # An unusable service configuration fails with an actionable message instead of
 # starting a server that cannot read its own configuration.
-fault() {
+fault() {  # fault <name> <mode> <content> <reason>
     fault_name=$1 fault_mode=$2 fault_content=$3 fault_reason=$4
     fault_home="$fixture/fault-$fault_name"
+    fault_log="$fixture/fault-$fault_name.log"
     mkdir -p "$fault_home/.config/opencode"
     case "$fault_mode" in
         file) printf '%s' "$fault_content" > "$fault_home/.config/opencode/service.json" ;;
@@ -124,12 +159,10 @@ fault() {
         symlink) ln -s /nonexistent "$fault_home/.config/opencode/service.json" ;;
     esac
     sudo chown -R "$uid:$gid" "$fault_home"
-    if dry_serve "$fault_home" "$fixture/fault-$fault_name.log"; then
-        echo "Unusable service configuration $fault_name was accepted." >&2; exit 1
-    fi
-    grep -q '/home/opencode/.config/opencode/service.json' "$fixture/fault-$fault_name.log"
-    grep -q 'recreate the container' "$fixture/fault-$fault_name.log"
-    grep -q "$fault_reason" "$fixture/fault-$fault_name.log"
+    dry_serve_fails "$fault_home" "$fault_log"
+    expect_in "unusable $fault_name names the file" '/home/opencode/.config/opencode/service.json' "$fault_log"
+    expect_in "unusable $fault_name gives a recovery step" 'recreate the container' "$fault_log"
+    expect_in "unusable $fault_name gives the reason" "$fault_reason" "$fault_log"
 }
 fault array       file        '[]'                   'it is not a JSON object'
 fault wrong-type  file        '{"password":123}'     'a value has the wrong type'
@@ -144,7 +177,7 @@ printf '%s' '{"password":"state-fault-password"}' > "$fixture/state-fault/.confi
 printf 'garbage{' > "$fixture/state-fault/.local/state/opencode/service.json"
 sudo chown -R "$uid:$gid" "$fixture/state-fault"
 dry_serve "$fixture/state-fault" "$fixture/state-fault.log"
-grep -q 'mode=managed' "$fixture/state-fault.log"
+expect_in 'a corrupt state file does not block startup' 'mode=managed' "$fixture/state-fault.log"
 
 run_fixture bash -ec '
     test "$(id -u)" = 31111
