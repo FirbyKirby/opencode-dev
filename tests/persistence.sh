@@ -332,8 +332,12 @@ before_state=$(in_container 'sha256sum < /home/opencode/.local/state/opencode/se
 before_pid=$(in_container 'jq -r .pid /home/opencode/.local/state/opencode/service.json')
 
 echo 'smoke: incident fixture ready, running a mutating service command' >&2
-set_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service set password incident-two 2>&1); status=$?
-expect_eq 'service set exit status' "$status" 0
+status=0
+set_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service set password incident-two 2>&1) || status=$?
+if [ "$status" != 0 ]; then
+    echo "Persistence check failed: service set exited $status; its output was: $set_output" >&2
+    exit 1
+fi
 case "$set_output" in
     *'service configuration updated (key: password)'*) ;;
     *) echo "Persistence check failed: service set did not explain itself: $set_output" >&2; exit 1 ;;
@@ -348,8 +352,12 @@ expect_eq 'running server still accepts the previous password' "$(incident_statu
 expect_eq 'new password is not in force until restart' "$(incident_status incident-two)" 401
 
 for refused in start stop restart; do
-    refuse_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service "$refused" 2>&1); status=$?
-    expect_eq "service $refused exit status" "$status" 1
+    status=0
+    refuse_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service "$refused" 2>&1) || status=$?
+    if [ "$status" != 1 ]; then
+        echo "Persistence check failed: service $refused exited $status (expected 1); its output was: $refuse_output" >&2
+        exit 1
+    fi
     case "$refuse_output" in
         'OpenCode container:'*) ;;
         *) echo "Persistence check failed: service $refused did not explain itself: $refuse_output" >&2; exit 1 ;;
@@ -357,7 +365,7 @@ for refused in start stop restart; do
     expect_eq "server alive after service $refused" "$(incident_status incident-one)" 200
 done
 
-read_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service get remote 2>&1)
+read_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service get remote 2>&1) || true
 case "$read_output" in
     'OpenCode container:'*) echo 'Persistence check failed: a read-only service command was intercepted.' >&2; exit 1 ;;
 esac
