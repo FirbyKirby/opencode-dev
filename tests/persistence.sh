@@ -6,6 +6,7 @@ fixture=$(mktemp -d)
 container=
 cleanup() {
     if [ -n "$container" ]; then docker rm -f "$container" >/dev/null || true; fi
+    if [ -n "${managed_container:-}" ]; then docker rm -f "$managed_container" >/dev/null || true; fi
     sudo rm -rf -- "$fixture"
 }
 trap cleanup EXIT
@@ -226,3 +227,61 @@ run_paths "$fixture/home3" "$fixture/projects3" sh -ec '
         "$(sha256sum < "$HOME/.config/opencode/AGENTS.md" | cut -d" " -f1)"
 '
 echo 'Manifest restoration, recipes, markers, recovery, mount preservation, and global instructions passed.'
+
+# Managed service: a paired credential survives an unchanged password across
+# recreation and is revoked by a real change. No tunnel is involved here.
+managed_home="$fixture/managed-home"; managed_ws="$fixture/managed-ws"
+mkdir -m 0700 "$managed_home" "$managed_ws"
+managed_container=
+
+start_managed_fixture() {  # start_managed_fixture <password>
+    managed_container=$(docker run -d --publish 127.0.0.1::4096 \
+        -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 -e "OPENCODE_PASSWORD=$1" \
+        --mount "type=bind,src=$managed_home,dst=/home/opencode" \
+        --mount "type=bind,src=$managed_ws,dst=/workspace" "$image")
+    for attempt in $(seq 1 60); do
+        if [ "$(docker exec "$managed_container" sh -ec \
+            'curl -s -o /dev/null -w "%{http_code}" --max-time 3 -u "opencode:$1" http://127.0.0.1:4096/api/info' sh "$1")" = 200 ]; then
+            return 0
+        fi
+        sleep 1
+    done
+    echo 'The managed fixture server did not become ready.' >&2
+    return 1
+}
+stop_managed_fixture() {
+    [ -z "$managed_container" ] || docker rm -f "$managed_container" >/dev/null || true
+    managed_container=
+}
+managed_status() {  # managed_status <credential>
+    docker exec "$managed_container" sh -ec \
+        'curl -s -o /dev/null -w "%{http_code}" --max-time 3 -u "opencode:$1" http://127.0.0.1:4096/api/info' sh "$1"
+}
+
+start_managed_fixture pairing-one
+token=$(docker exec "$managed_container" sh -ec '
+    code=$(curl -s -u "opencode:$1" -X POST --max-time 5 http://127.0.0.1:4096/api/pair | jq -er .code)
+    curl -s -H "Accept: application/json" --max-time 5 "http://127.0.0.1:4096/auth/connect/$code" | jq -er .token
+' sh pairing-one)
+test -n "$token"
+test "$(managed_status "$token")" = 200
+docker logs "$managed_container" 2>&1 | grep -q 'password: set from OPENCODE_PASSWORD'
+stop_managed_fixture
+
+# Recreation with the same OPENCODE_PASSWORD keeps the stored password and
+# still accepts the credential that was paired before.
+start_managed_fixture pairing-one
+test "$(managed_status "$token")" = 200
+docker logs "$managed_container" 2>&1 | grep -q 'password: unchanged'
+if docker logs "$managed_container" 2>&1 | grep -q 'remote tunnel:'; then
+    echo 'The remote probe spoke with remote pairing disabled.' >&2; exit 1
+fi
+stop_managed_fixture
+
+# A different OPENCODE_PASSWORD rotates the stored password and revokes it.
+start_managed_fixture pairing-two
+test "$(managed_status "$token")" = 401
+test "$(managed_status pairing-two)" = 200
+docker logs "$managed_container" 2>&1 | grep -q 'paired clients must sign in again'
+stop_managed_fixture
+echo 'Managed service password synchronisation and pairing continuity passed.'

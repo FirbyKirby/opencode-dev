@@ -24,6 +24,26 @@ run_fixture() {
         --mount "type=bind,src=$fixture/workspace,dst=/workspace" "$image" "$@"
 }
 
+# When a server-phase check fails, report what the container was doing instead
+# of leaving a bare exit code. Managed mode never logs a password.
+fail_server() {
+    echo "Smoke check failed: $1 (phase: $phase)" >&2
+    docker inspect --format 'container: status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' \
+        "$server" >&2 2>&1 || true
+    docker logs --tail 30 "$server" 2>&1 \
+        | sed -E 's/[A-Za-z0-9_.-]{20,}/<redacted>/g' | cut -c1-160 >&2 || true
+}
+
+# A check that is terminated by a signal leaves only an exit code, so record
+# which phase was running and what the container was doing at that moment.
+phase=startup
+on_signal() {
+    echo "smoke: signal received in phase '$phase'" >&2
+    fail_server "terminated by a signal"
+    exit 99
+}
+trap on_signal TERM INT HUP
+
 if docker run --rm "$image" true > "$fixture/missing-mount" 2>&1; then
     echo 'Startup unexpectedly accepted a missing home mount.' >&2; exit 1
 fi
@@ -39,10 +59,174 @@ if docker run --rm -e "PUID=$uid" -e "PGID=$gid" \
     echo 'Startup unexpectedly accepted a read-only workspace.' >&2; exit 1
 fi
 grep -q '/workspace is not writable' "$fixture/readonly-workspace"
-if run_fixture opencode serve > "$fixture/missing-password" 2>&1; then
-    echo 'Startup unexpectedly accepted a missing server password.' >&2; exit 1
+excerpt() {
+    printf '  --- %s ---\n' "$1" >&2
+    sed -n '1,25p' "$1" | sed -E 's/[A-Za-z0-9_.-]{20,}/<redacted>/g' | cut -c1-160 >&2
+}
+expect_in() {  # expect_in <label> <pattern> <file>
+    if grep -q -- "$2" "$3"; then return 0; fi
+    echo "Smoke check failed: $1" >&2
+    echo "  expected in $3: $2" >&2
+    excerpt "$3"
+    exit 1
+}
+expect_absent() {  # expect_absent <label> <pattern> <file>
+    if grep -q -- "$2" "$3"; then
+        echo "Smoke check failed: $1 (unexpectedly found: $2)" >&2
+        excerpt "$3"
+        exit 1
+    fi
+}
+# The image serves the managed service only; the stdio transport is refused.
+if run_fixture opencode serve --stdio > "$fixture/stdio-transport" 2>&1; then
+    echo 'Startup unexpectedly accepted the stdio transport.' >&2; exit 1
 fi
-grep -q 'Set OPENCODE_PASSWORD' "$fixture/missing-password"
+expect_in 'the stdio transport is refused' 'stdio transport is not supported' "$fixture/stdio-transport"
+
+# Managed service startup: status lines, password synchronisation, argument
+# rewriting, and unusable configurations. `serve --help` reaches the same
+# entrypoint path without binding a port, and no fixture opens a tunnel.
+# Every check here fails with what it looked for and a redacted excerpt.
+run_dry_serve() {  # run_dry_serve <home> <output> [docker env args...]
+    dry_home=$1 dry_output=$2
+    shift 2
+    docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 "$@" \
+        --mount "type=bind,src=$dry_home,dst=/home/opencode" \
+        --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
+        "$image" opencode serve --help > "$dry_output" 2>&1
+}
+dry_serve() {  # must start cleanly
+    if run_dry_serve "$@"; then return 0; fi
+    echo "Smoke check failed: managed startup exited non-zero ($1)" >&2
+    excerpt "$2"
+    exit 1
+}
+dry_serve_fails() {  # must refuse to start
+    if run_dry_serve "$@"; then
+        echo "Smoke check failed: startup unexpectedly succeeded ($1)" >&2
+        excerpt "$2"
+        exit 1
+    fi
+}
+stored_password_is() {  # stored_password_is <home> <expected>
+    docker run --rm --entrypoint sh --mount "type=bind,src=$1,dst=/home/opencode" "$image" -ec \
+        "test \"\$(jq -r .password /home/opencode/.config/opencode/service.json)\" = $2" \
+        || { echo "Smoke check failed: the stored service password in $1 is not $2" >&2; exit 1; }
+}
+
+mkdir "$fixture/managed-home"
+sudo chown "$uid:$gid" "$fixture/managed-home"
+dry_serve "$fixture/managed-home" "$fixture/managed-first" -e OPENCODE_PASSWORD=smoke-managed-password
+expect_in 'the mode is reported' 'mode=managed' "$fixture/managed-first"
+expect_in 'the listen address is reported' 'listening on 0.0.0.0:4096' "$fixture/managed-first"
+expect_in 'the password is stored from the environment' 'password: set from OPENCODE_PASSWORD' "$fixture/managed-first"
+expect_in 'the configuration is created' 'service configuration: created' "$fixture/managed-first"
+expect_in 'the pairing state is reported' 'remote pairing: disabled' "$fixture/managed-first"
+expect_in 'the tool manifest state is reported' 'tools: manifest skipped (recovery mode)' "$fixture/managed-first"
+expect_absent 'the probe stays quiet with pairing disabled' 'remote tunnel:' "$fixture/managed-first"
+stored_password_is "$fixture/managed-home" smoke-managed-password
+
+managed_config="$fixture/managed-home/.config/opencode/service.json"
+# The container creates its configuration directories privately, so inspect
+# them with sudo like the other fixture checks do.
+before=$(sudo stat -c '%i:%Y' "$managed_config")
+dry_serve "$fixture/managed-home" "$fixture/managed-second" -e OPENCODE_PASSWORD=smoke-managed-password
+expect_in 'an identical password is left alone' 'password: unchanged' "$fixture/managed-second"
+if [ "$(sudo stat -c '%i:%Y' "$managed_config")" != "$before" ]; then
+    echo 'Smoke check failed: an unchanged start rewrote the service configuration.' >&2; exit 1
+fi
+
+dry_serve "$fixture/managed-home" "$fixture/managed-third" -e OPENCODE_PASSWORD=smoke-managed-rotated
+expect_in 'a changed password is replaced' 'password: replaced from OPENCODE_PASSWORD (paired clients must sign in again)' "$fixture/managed-third"
+stored_password_is "$fixture/managed-home" smoke-managed-rotated
+
+dry_serve "$fixture/managed-home" "$fixture/managed-fourth"
+expect_in 'the stored password is kept without the environment' 'password: using the stored service password' "$fixture/managed-fourth"
+
+mkdir "$fixture/managed-empty"
+sudo chown "$uid:$gid" "$fixture/managed-empty"
+dry_serve "$fixture/managed-empty" "$fixture/managed-fifth"
+expect_in 'a generated password is announced' 'password: OpenCode will generate one' "$fixture/managed-fifth"
+
+# Any `opencode serve` becomes --service; prove the rewrite with a stand-in
+# binary earlier on PATH than the real one. It reports how it was invoked and
+# the arguments after the program name.
+mkdir "$fixture/fakebin"
+printf '%s\n' '#!/bin/sh' 'printf "argv0: %s\nargv: %s\n" "$0" "$*"' > "$fixture/fakebin/opencode"
+chmod 0755 "$fixture/fakebin/opencode"
+docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
+    --mount "type=bind,src=$fixture/managed-empty,dst=/home/opencode" \
+    --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
+    --mount "type=bind,src=$fixture/fakebin,dst=/opt/node/bin" \
+    "$image" opencode serve --hostname 127.0.0.1 --port 4099 > "$fixture/managed-argv" 2>&1
+expect_in 'PATH resolves to the stand-in binary first' 'argv0: .*opencode' "$fixture/managed-argv"
+expect_in 'a plain serve command becomes --service' \
+    'argv: serve --service --hostname 127.0.0.1 --port 4099' "$fixture/managed-argv"
+
+# An unusable service configuration fails with an actionable message instead of
+# starting a server that cannot read its own configuration.
+fault() {  # fault <name> <mode> <content> <reason>
+    fault_name=$1 fault_mode=$2 fault_content=$3 fault_reason=$4
+    fault_home="$fixture/fault-$fault_name"
+    fault_log="$fixture/fault-$fault_name.log"
+    mkdir -p "$fault_home/.config/opencode"
+    case "$fault_mode" in
+        file) printf '%s' "$fault_content" > "$fault_home/.config/opencode/service.json" ;;
+        unreadable)
+            printf '%s' "$fault_content" > "$fault_home/.config/opencode/service.json"
+            chmod 000 "$fault_home/.config/opencode/service.json" ;;
+        directory)
+            rmdir "$fault_home/.config/opencode"
+            mkdir -p "$fault_home/.config/opencode/service.json" ;;
+        symlink) ln -s /nonexistent "$fault_home/.config/opencode/service.json" ;;
+    esac
+    sudo chown -R "$uid:$gid" "$fault_home"
+    dry_serve_fails "$fault_home" "$fault_log"
+    expect_in "unusable $fault_name names the file" '/home/opencode/.config/opencode/service.json' "$fault_log"
+    expect_in "unusable $fault_name gives a recovery step" 'recreate the container' "$fault_log"
+    expect_in "unusable $fault_name gives the reason" "$fault_reason" "$fault_log"
+}
+fault array       file        '[]'                   'it is not a JSON object'
+fault wrong-type  file        '{"password":123}'     'a value has the wrong type'
+fault truncated   file        '{"password":"abc"'    'it is not valid JSON'
+fault unreadable  unreadable  '{"password":"abc"}'   'cannot be read by the container user'
+fault directory   directory   ''                     'is not a regular file'
+fault symlink     symlink     ''                     'is a symbolic link'
+
+# A corrupt state file is disposable and does not block startup.
+mkdir -p "$fixture/state-fault/.config/opencode" "$fixture/state-fault/.local/state/opencode"
+printf '%s' '{"password":"state-fault-password"}' > "$fixture/state-fault/.config/opencode/service.json"
+printf 'garbage{' > "$fixture/state-fault/.local/state/opencode/service.json"
+sudo chown -R "$uid:$gid" "$fixture/state-fault"
+dry_serve "$fixture/state-fault" "$fixture/state-fault.log"
+expect_in 'a corrupt state file does not block startup' 'mode=managed' "$fixture/state-fault.log"
+
+# The persisted state names the server process of a previous container
+# instance, and OpenCode's service commands signal that pid. Here pid 8 is
+# whatever this container happens to run, so neither a mutation nor a start may
+# act on it.
+stale_home="$fixture/stale-state"
+mkdir -p "$stale_home/.config/opencode" "$stale_home/.local/state/opencode"
+printf '%s' '{"password":"stale-state-password","remote":false}' > "$stale_home/.config/opencode/service.json"
+printf '%s' '{"id":"11111111-1111-1111-1111-111111111111","password":"stale-state-password","pid":8,"url":"http://127.0.0.1:1","version":"2.6.7"}' \
+    > "$stale_home/.local/state/opencode/service.json"
+sudo chown -R "$uid:$gid" "$stale_home"
+
+docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
+    --mount "type=bind,src=$stale_home,dst=/home/opencode" \
+    --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
+    "$image" opencode service set password stale-state-rotated > "$fixture/stale-mutation.log" 2>&1 \
+    || { echo 'Smoke check failed: a mutating service command did not exit cleanly with stale state present.' >&2
+         excerpt "$fixture/stale-mutation.log"; exit 1; }
+expect_in 'a mutation is configuration-only' 'writes configuration only' "$fixture/stale-mutation.log"
+stored_password_is "$stale_home" stale-state-rotated
+
+dry_serve "$stale_home" "$fixture/stale-start.log"
+expect_in 'a server start clears stale state' 'cleared runtime state left by a previous container instance' "$fixture/stale-start.log"
+if docker run --rm --entrypoint sh --mount "type=bind,src=$stale_home,dst=/home/opencode" "$image" -ec \
+    'test -e /home/opencode/.local/state/opencode/service.json'; then
+    echo 'Smoke check failed: a server start left stale service state in place.' >&2; exit 1
+fi
 
 run_fixture bash -ec '
     test "$(id -u)" = 31111
@@ -73,6 +257,10 @@ run_fixture bash -ec '
     done
     test ! -e /var/run/docker.sock
     case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) ;; *) exit 1 ;; esac
+    for helper in opencode-service-prepare opencode-remote-probe opencode-seed-agents devtool; do
+        test -x "/usr/local/bin/$helper" || { echo "Missing helper: $helper" >&2; exit 1; }
+    done
+    opencode service get remote >/dev/null
     if curl -fsSL https://api.github.com/repos/anomalyco/opencode/releases/latest > "$TMPDIR/upstream.json" 2>/dev/null; then
         jq -er ".tag_name | sub(\"^v\"; \"\")" "$TMPDIR/upstream.json" | grep -Eq "^[0-9]+\.[0-9]+\.[0-9]+$"
     else
@@ -164,9 +352,22 @@ expect_denied() {
     case "$status" in 401|403) ;; *) echo "Unexpected unauthenticated status: $status" >&2; exit 1 ;; esac
 }
 
+phase='first readiness'
 wait_ready
 expect_denied
 expect_denied --user opencode:wrong-test-password
+# The server runs as the managed service, and the entrypoint reported it. The
+# state file names the running process, so check that one process rather than
+# scanning /proc for a pattern this command line itself contains.
+docker exec --user "$uid:$gid" "$server" sh -ec '
+    pid=$(jq -r .pid /home/opencode/.local/state/opencode/service.json)
+    tr "\000" " " < "/proc/$pid/cmdline" | grep -q -- "serve --service"
+' || { echo 'The server is not running in managed service mode.' >&2; exit 1; }
+docker logs "$server" > "$fixture/server-first.log" 2>&1 \
+    || { fail_server 'docker logs on first start'; exit 1; }
+expect_in 'the first start reports the mode' 'mode=managed' "$fixture/server-first.log"
+expect_in 'the first start stores the environment password' 'password: set from OPENCODE_PASSWORD' "$fixture/server-first.log"
+phase='sibling projects'
 for repo in first second; do
     directory="/workspace/$repo"
     request --fail --user "opencode:$password" --get --data-urlencode "location[directory]=$directory" \
@@ -189,15 +390,19 @@ echo 'Sibling project selection and configuration passed.'
 
 # The root exec environment excludes user tool shims; the server process includes them.
 check_paths() {
-    docker exec "$server" sh -ec 'case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) exit 1 ;; esac'
-    pid=$(jq -er '.pid' "$fixture/info.json")
+    docker exec "$server" sh -ec 'case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) exit 1 ;; esac' \
+        || { echo 'Smoke check failed: a root exec saw the generated-tool directory on PATH.' >&2; return 1; }
+    pid=$(jq -er '.pid' "$fixture/info.json") \
+        || { echo 'Smoke check failed: the server info has no process id.' >&2; return 1; }
     docker exec --user "$uid:$gid" "$server" sh -ec '
         tr "\000" "\n" < "/proc/$1/environ" | grep -q "^PATH=.*:$UV_TOOL_BIN_DIR$"
-    ' sh "$pid" || { echo 'Server process PATH missing the generated-tool directory.' >&2; exit 1; }
+    ' sh "$pid" \
+        || { echo 'Smoke check failed: the server process PATH is missing the generated-tool directory.' >&2; return 1; }
 }
-check_paths
+check_paths || { fail_server 'path checks on first start'; exit 1; }
 
 # Use a PTY and require the TUI to enter its alternate screen and stay alive.
+phase='tui client'
 tui_status=0
 sleep 9 | TERM=xterm-256color timeout --kill-after=2s 8s script -qec \
     "docker exec -it --user $uid:$gid -e TERM=xterm-256color $server opencode --server http://127.0.0.1:4096 /workspace/first" \
@@ -209,17 +414,43 @@ if { [ "$tui_status" -ne 124 ] && [ "$tui_status" -ne 137 ]; } \
     exit 1
 fi
 
-docker restart "$server" >/dev/null
-address=$(docker port "$server" 4096/tcp)
-wait_ready
-check_paths
-test ! -e "$fixture/home/.cache"
+# The TUI step kills its client on the host; an exec'd client can outlive that
+# kill inside the container. Report it, then clear it, so this phase measures
+# the container rather than a leftover client.
+phase='leftover clients'
+leftover_clients=$(docker exec "$server" sh -ec "ps -eo args | grep -c '[o]pencode --server' || true")
+case ${leftover_clients:-0} in 0|'') leftover_clients=0 ;; esac
+if [ "${leftover_clients:-0}" != 0 ]; then
+    echo "Note: clearing $leftover_clients client process(es) left by the TUI step." >&2
+    docker exec "$server" sh -ec "pkill -f 'opencode --server'" || true
+fi
+
+phase='docker restart'
+docker restart "$server" >/dev/null || { fail_server 'docker restart'; exit 1; }
+phase='published port after restart'
+address=$(docker port "$server" 4096/tcp) || { fail_server 'published port after restart'; exit 1; }
+phase='readiness after restart'
+wait_ready || { fail_server 'readiness after restart'; exit 1; }
+phase='path checks after restart'
+check_paths || { fail_server 'path checks after restart'; exit 1; }
+phase='docker logs after restart'
+docker logs "$server" > "$fixture/server-restart.log" 2>&1 \
+    || { fail_server 'docker logs after restart'; exit 1; }
+phase='password after restart'
+expect_in 'an unchanged restart keeps the password' 'password: unchanged' "$fixture/server-restart.log"
+echo 'smoke: in-place restart checks passed' >&2
+if [ -e "$fixture/home/.cache" ]; then
+    echo 'Smoke check failed: the home gained a cache directory.' >&2; exit 1
+fi
 
 # Exercise the upstream managed mode and pairing credential across a restart and
 # replacement, without opting in to the public relay on a shared CI runner.
+echo 'smoke: reached replacement phase' >&2
 docker rm -f "$server" >/dev/null
+echo 'smoke: server removed' >&2
 server=
 run_fixture opencode service set password "$password" >/dev/null
+echo 'smoke: fixture password stored' >&2
 start_managed() {
     server=$(docker run -d --publish 127.0.0.1::4096 \
         -e "PUID=$uid" -e "PGID=$gid" \
@@ -230,17 +461,22 @@ start_managed() {
     wait_ready
 }
 start_managed
+echo 'smoke: managed server ready' >&2
 code=$(request --fail --user "opencode:$password" -X POST "http://$address/api/pair" | jq -er '.code')
+echo 'smoke: pair code issued' >&2
 paired=$(request --fail -H 'Accept: application/json' "http://$address/auth/connect/$code" | jq -er '.token')
+echo 'smoke: pairing token redeemed' >&2
 unset code
 check_paired() {
     status=$(request --user "opencode:$paired" -o /dev/null -w '%{http_code}' "http://$address/api/info")
     if [ "$status" != 200 ]; then echo "Paired credential rejected (HTTP $status)." >&2; exit 1; fi
 }
 check_paired
+echo 'smoke: restarting the managed server' >&2
 docker restart "$server" >/dev/null
 address=$(docker port "$server" 4096/tcp)
 wait_ready
+echo 'smoke: restart ready' >&2
 check_paired
 docker rm -f "$server" >/dev/null
 server=

@@ -9,5 +9,7 @@
 !scripts/entrypoint.sh
 !scripts/devtool.py
 !scripts/seed-agents.sh
+!scripts/service-prepare.sh
+!scripts/remote-probe.sh
 !image/
 !image/container-agents.md
