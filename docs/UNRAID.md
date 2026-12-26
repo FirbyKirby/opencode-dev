@@ -14,4 +14,17 @@ When using a template variable for the password, treat Unraid template configura
 
 If startup reports a bad tool manifest, add a temporary Unraid variable `OPENCODE_SKIP_TOOL_SYNC=1` and recreate. Repair the selections as described in [Tool persistence](TOOLS.md), then remove the variable and recreate again. Do not use recovery mode as the normal deployment setting.
 
+## Adding projects to the workspace
+
+Both mounts must be writable by the runtime **User ID** and **Group ID**. The container runs as a non-root user, so it cannot write files owned by root, and Git refuses to operate on a repository whose owner differs from that user.
+
+- Preferred: create or clone projects **from inside the container** (an OpenCode terminal or agent shell). Files are created as the runtime user, and no correction is ever needed.
+- If a project is created or copied on the host by a root process (a root terminal, `cp`, extracting an archive), correct it once from the Unraid host with the numeric identity from the template (`99:100` in the examples):
+
+  ```sh
+  chown -R 99:100 /mnt/user/home/opencode/<project>
+  ```
+
+  This changes ownership only, never permissions. It is deliberately an operator step: the container never changes ownership under either mount. The exception is a deliberately unreadable directory such as a secrets folder, which you can leave root-owned to keep it out of the agent’s reach until a task needs it.
+
 CI validates the XML structure and mount contract. An actual import and deployment through the Unraid UI remains a separate, authorized acceptance test.

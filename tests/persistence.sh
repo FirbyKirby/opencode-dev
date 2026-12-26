@@ -32,9 +32,11 @@ mkdir -p "$fixture/home/.config/opencode"
 chmod 0700 "$fixture/home/.config"
 printf '%s\n' '# existing settings' > "$fixture/home/.ssh/config"
 printf '%s\n' 'keep this home file' > "$fixture/home/.config/opencode/fixture.marker"
+printf '%s\n' 'keep these global instructions' > "$fixture/home/.config/opencode/AGENTS.md"
 printf '%s\n' 'keep this project file' > "$fixture/projects/fixture.marker"
 chmod 0600 "$fixture/home/.ssh/config"
 chmod 0640 "$fixture/home/.config/opencode/fixture.marker"
+chmod 0640 "$fixture/home/.config/opencode/AGENTS.md"
 chmod 0644 "$fixture/projects/fixture.marker"
 run sh -ec '
     grep -qx "# existing settings" "$HOME/.ssh/config"
@@ -46,6 +48,11 @@ run sh -ec '
     done
     test "$(stat -c %a "$HOME/.config/opencode/fixture.marker")" = 640
     test "$(stat -c %a /workspace/fixture.marker)" = 644
+    # Global instructions that the image never wrote are left alone, and no
+    # management stamp is invented for them.
+    grep -qx "keep these global instructions" "$HOME/.config/opencode/AGENTS.md"
+    test "$(stat -c %a "$HOME/.config/opencode/AGENTS.md")" = 640
+    test ! -e "$HOME/.config/opencode-image/agents.sha256"
     devtool add apt hello
     devtool add uv-tool ruff
     devtool add recipe go
@@ -163,4 +170,59 @@ if docker run --rm -e "PUID=$uid" -e "PGID=$gid" \
     echo 'Read-only home was accepted.' >&2; exit 1
 fi
 grep -q '/home/opencode is not writable' "$fixture/ro-home.out"
-echo 'Manifest restoration, recipes, markers, recovery, and mount preservation passed.'
+
+# Global agent instructions: the entrypoint seeds them on a clean home and
+# refreshes them only while they are still the image-managed copy. The helper
+# takes source, destination, and stamp arguments so a newer image wording can be
+# simulated inside one image.
+mkdir -m 0700 "$fixture/home2" "$fixture/projects2"
+run_paths "$fixture/home2" "$fixture/projects2" sh -ec '
+    seeded=$HOME/.config/opencode/AGENTS.md
+    stamp=$HOME/.config/opencode-image/agents.sha256
+    cmp -s /usr/local/share/opencode-image/AGENTS.md "$seeded"
+    test "$(stat -c %a "$seeded")" = 644
+    test "$(stat -c %u:%g "$seeded")" = "$(id -u):$(id -g)"
+    test "$(cat "$stamp")" = "$(sha256sum < "$seeded" | cut -d" " -f1)"
+
+    # A newer image wording replaces the pristine copy and moves the stamp.
+    printf "%s\n" "updated wording" > "$TMPDIR/next"
+    opencode-seed-agents "$TMPDIR/next" "$seeded" "$stamp"
+    grep -qx "updated wording" "$seeded"
+    test "$(cat "$stamp")" = "$(sha256sum < "$seeded" | cut -d" " -f1)"
+
+    # Identical wording leaves the file untouched.
+    inode=$(stat -c %i "$seeded")
+    opencode-seed-agents "$TMPDIR/next" "$seeded" "$stamp"
+    test "$(stat -c %i "$seeded")" = "$inode"
+
+    # An edit takes ownership, even when the image wording changes again.
+    printf "%s\n" "user edit" > "$seeded"
+    printf "%s\n" "third wording" > "$TMPDIR/next"
+    opencode-seed-agents "$TMPDIR/next" "$seeded" "$stamp"
+    grep -qx "user edit" "$seeded"
+
+    # So does emptying it.
+    : > "$seeded"
+    opencode-seed-agents "$TMPDIR/next" "$seeded" "$stamp"
+    test ! -s "$seeded"
+
+    # Deleting it resumes managed updates.
+    rm "$seeded"
+    opencode-seed-agents "$TMPDIR/next" "$seeded" "$stamp"
+    grep -qx "third wording" "$seeded"
+'
+
+# Recreation keeps an edited file byte-for-byte and leaves no temporary files.
+printf '%s\n' 'user edit' > "$fixture/home2/.config/opencode/AGENTS.md"
+run_paths "$fixture/home2" "$fixture/projects2" true
+test "$(cat "$fixture/home2/.config/opencode/AGENTS.md")" = 'user edit'
+test -z "$(find "$fixture/home2/.config" \( -name 'AGENTS.md.??????' -o -name 'agents.sha256.??????' \))"
+
+# A clean home is seeded on every fresh installation.
+mkdir -m 0700 "$fixture/home3" "$fixture/projects3"
+run_paths "$fixture/home3" "$fixture/projects3" sh -ec '
+    cmp -s /usr/local/share/opencode-image/AGENTS.md "$HOME/.config/opencode/AGENTS.md"
+    test "$(cat "$HOME/.config/opencode-image/agents.sha256")" = \
+        "$(sha256sum < "$HOME/.config/opencode/AGENTS.md" | cut -d" " -f1)"
+'
+echo 'Manifest restoration, recipes, markers, recovery, mount preservation, and global instructions passed.'

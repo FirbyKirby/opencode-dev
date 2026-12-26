@@ -18,6 +18,7 @@ jobs:
         run: |
           sh -n scripts/fetch-tools.sh
           sh -n scripts/entrypoint.sh
+          sh -n scripts/seed-agents.sh
           sh -n tests/smoke.sh
           sh -n tests/persistence.sh
           sh -n tests/workflows.sh

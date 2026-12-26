@@ -56,6 +56,10 @@ COPY --from=downloads /out/licenses/ /usr/share/licenses/
 COPY --from=downloads /out/node/ /opt/node/
 COPY --chmod=0755 scripts/entrypoint.sh /usr/local/bin/opencode-entrypoint
 COPY --chmod=0755 scripts/devtool.py /usr/local/bin/devtool
+COPY --chmod=0755 scripts/seed-agents.sh /usr/local/bin/opencode-seed-agents
+# Global agent instructions, seeded into the mounted home by the entrypoint.
+# This file is loaded into every session's context, so keep it small.
+COPY --chmod=0644 image/container-agents.md /usr/local/share/opencode-image/AGENTS.md
 RUN install -d /var/lib/opencode-image \
     && cat /proc/sys/kernel/random/uuid > /var/lib/opencode-image/build-id
 
@@ -101,7 +105,15 @@ RUN set -eu; \
             *) printf '%s reported unexpected version: %s\n' "$command" "$reported" >&2; exit 1 ;; \
         esac; \
     done; \
-    gh --version; uv --version; node --version; npm --version
+    gh --version; uv --version; node --version; npm --version; \
+    instructions=/usr/local/share/opencode-image/AGENTS.md; \
+    test -s "$instructions"; \
+    size=$(wc -c < "$instructions"); \
+    if [ "$size" -gt 1000 ]; then \
+        printf 'Global agent instructions are %s bytes; they load into every session, so keep them under 1000.\n' "$size" >&2; \
+        exit 1; \
+    fi; \
+    printf 'global agent instructions: %s bytes\n' "$size"
 
 WORKDIR /home/opencode
 EXPOSE 4096

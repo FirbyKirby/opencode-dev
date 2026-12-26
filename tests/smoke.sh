@@ -52,6 +52,12 @@ run_fixture bash -ec '
     test -f /usr/share/zoneinfo/America/Chicago
     test "$(date +%Z)" = UTC
     test "$(stat -c %a "$HOME/.ssh")" = 700
+    # Global agent instructions are seeded from the image copy, which stays
+    # small because it is loaded into every session.
+    cmp -s /usr/local/share/opencode-image/AGENTS.md "$HOME/.config/opencode/AGENTS.md"
+    test "$(stat -c %a "$HOME/.config/opencode/AGENTS.md")" = 644
+    test "$(wc -c < "$HOME/.config/opencode/AGENTS.md")" -le 1000
+    test "$(cat "$HOME/.config/opencode-image/agents.sha256")" = "$(sha256sum < "$HOME/.config/opencode/AGENTS.md" | cut -d" " -f1)"
     test "$(opencode --version)" = "$(opencode2 --version)"
     for tool in bash git git-lfs gh ssh rsync curl wget rg fd jq fzf sqlite3 tree less zip unzip zstd \
         ip ss dig lsof strace make gcc g++ pkg-config cmake ninja python python3 pip uv uvx node npm npx; do

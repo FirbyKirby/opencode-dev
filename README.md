@@ -29,6 +29,10 @@ development agent needs, while keeping the persistent setup simple and secure.
 - Declarative tool persistence: `devtool` restores explicitly recorded APT
   packages, Python CLI tools, and reviewed Go/Rust/Tauri recipes after the
   container is recreated.
+- A compact global instruction file seeded into the home mount, so agents know
+  the persistence boundary, `devtool`, and the secrets policy in every project
+  without exploration. Image updates refresh it only while it is unmodified.
+  See [docs/TOOLS.md](docs/TOOLS.md).
 - `.ssh`, Git and `gh` authentication, OpenCode sessions, and remote-pairing
   state persist across container recreation.
 - Honors the `TZ` environment variable (timezone-data is bundled); Unraid's
