@@ -9,7 +9,7 @@ Everything in this list lives under `/home/opencode`, the **Private OpenCode Hom
 | Path | Holds | If it is lost |
 | --- | --- | --- |
 | `~/.config/opencode/service.json` | Service password, `remote` and `remoteAccepted`, optional hostname, port, CORS and environment entries | Regenerated on the next start; the password comes from `OPENCODE_PASSWORD` |
-| `~/.local/state/opencode/service.json` | Runtime state (id, pid, url) | Disposable; rewritten on every start |
+| `~/.local/state/opencode/service.json` | Runtime state (id, pid, url) | Disposable. It is **removed at every container start** — see [Service state](#service-state) |
 | `~/.local/share/opentunnel/<profile>/` | Device identity for the tunnel (certificate, key, token, `tunnel.json`) | Pair again to create a new one |
 | `~/.local/share/opencode/` | Sessions and the database | Sessions are lost |
 
@@ -17,7 +17,7 @@ Caches under `/var/cache/opencode-image`, `/run/opencode-image` and `/var/tmp/op
 
 ## The password
 
-OpenCode's managed service ignores `OPENCODE_PASSWORD`; it authenticates with the password stored in `service.json`. Every start reconciles the two before the server launches:
+OpenCode's managed mode ignores `OPENCODE_PASSWORD`; it authenticates with the password stored in `service.json`. Every start reconciles the two before the server launches:
 
 | State at start | Result | Log line |
 | --- | --- | --- |
@@ -29,6 +29,31 @@ OpenCode's managed service ignores `OPENCODE_PASSWORD`; it authenticates with th
 
 Authentication itself is unchanged: HTTP Basic, username `opencode`, plus that password — so a reverse proxy such as Authentik forward auth keeps working with no change. Because the Unraid template keeps **Server Password** required, the password is the one you set there. Rotating it deliberately signs every paired client out, so change it only when you intend to.
 
+## Service state
+
+OpenCode records the running service in `~/.local/state/opencode/service.json`, and its mutating service commands (`set`, `unset`, `stop`, `restart`) **signal the pid recorded there** to stop "the server" before applying a change. In a container that is dangerous twice over:
+
+- after a recreation the recorded pid belongs to the *previous* container, so it can be an unrelated process — including the command itself;
+- the running server is this container's main process, so stopping it stops the container.
+
+The image therefore:
+
+1. **removes that state file on every server start** (`service state: cleared runtime state left by a previous container instance`), unless a start has just rewritten it;
+2. runs `opencode service set|unset|stop|restart` against an **empty state directory**, so those commands write configuration only and can never signal a pid (`service: '<command>' writes configuration only and cannot affect the running server; recreate the container to apply it`).
+
+Read-only commands (`service get …`, `service status`) still inspect the real state. To stop or restart the server, recreate the container.
+
+## Changing configuration
+
+Run the change in the container's terminal, then recreate:
+
+```sh
+opencode service set remote true     # enable pairing (also false to disable)
+opencode service set env OPENTUNNEL_API https://relay.example.com   # private relay
+```
+
+The command writes `~/.config/opencode/service.json` and exits; the running server is untouched. **Recreate the container to apply it** — the next start reads the configuration, and the probe reports what happened.
+
 ## Startup log lines
 
 Every line is prefixed `OpenCode container:` and contains no password, route, hostname or pairing link.
@@ -36,6 +61,7 @@ Every line is prefixed `OpenCode container:` and contains no password, route, ho
 | Line | Meaning |
 | --- | --- |
 | `mode=managed; listening on <host>:<port>; running as <uid>:<gid>` | Which mode, address and identity the server uses |
+| `service state: cleared runtime state left by a previous container instance` | A stale state file was removed before anything could act on it |
 | `service configuration: reused \| created \| none stored; OpenCode creates …` | Whether a persisted configuration existed |
 | `password: …` | Which of the rules above applied |
 | `remote pairing: disabled \| enabled, tunnel identity present \| enabled, no tunnel identity yet (run "opencode pair --remote")` | Persisted pairing state |
@@ -47,33 +73,22 @@ The tunnel lines come from a one-shot probe that starts automatically when remot
 
 ## Remote pairing
 
-Remote access is off by default and stays that way until you enable it.
+Remote access is off by default and stays that way until you enable it:
 
-**Do not change service configuration from inside the running container.** A successful `opencode service set …` stops the managed server to apply the change — and here the managed server is the container's main process, so the container stops. Make configuration changes in a **one-shot container** against the same two mounts, then recreate:
+1. In the container's terminal, run `opencode service set remote true`. The first time, the tunnel identity is created on the relay.
+2. Recreate the container. The log should report `remote pairing: enabled, tunnel identity present` and then `remote tunnel: connected …`.
+3. Mint a link for the desktop or mobile app from a terminal **inside the running container** — `opencode pair` is safe and leaves the server running. For a link that works through the relay, ask the server itself (this is the same exchange the apps perform and it changes nothing):
 
-```sh
-docker run --rm \
-  -e PUID=99 -e PGID=100 \
-  -v /mnt/user/appdata/opencode:/home/opencode \
-  -v /mnt/user/home/opencode:/workspace \
-  ghcr.io/firbykirby/opencode-dev:<tag> opencode service set remote true
-```
+   ```sh
+   relay=$(curl -s -u "opencode:$PASSWORD" http://127.0.0.1:4096/api/info \
+           | jq -r '[.urls[] | select(startswith("https://"))] | first')
+   code=$(curl -s -u "opencode:$PASSWORD" -X POST http://127.0.0.1:4096/api/pair | jq -er .code)
+   printf '%s/auth/connect/%s\n' "${relay%/}" "$code"
+   ```
 
-Use the same `PUID`/`PGID` as the template so the file keeps its owner. For a private relay, add `-e OPENTUNNEL_API=https://relay.example.com`. Disable pairing the same way with `opencode service set remote false`. Changing `OPENCODE_PASSWORD` in the template replaces the stored password on the next start and needs no one-shot container.
+   Open that link in a browser, or paste it into the app's server-address field. Links work once and expire after five minutes.
 
-After you recreate, the server connects the tunnel and the probe reports whether it is really reachable. A device keeps one tunnel on the relay that created it, so the relay address stays the same across restarts and recreation, and paired clients reconnect without pairing again.
-
-To mint links for the desktop and mobile apps, `opencode pair` inside the container is safe: it prints one-time links for the running service and leaves it running. For a link that works through the relay, ask the server itself rather than the CLI — this is the same exchange the desktop app performs and it changes no configuration:
-
-```sh
-# in the container's terminal; $PASSWORD is the service password
-relay=$(curl -s -u "opencode:$PASSWORD" http://127.0.0.1:4096/api/info \
-        | jq -r '[.urls[] | select(startswith("https://"))] | first')
-code=$(curl -s -u "opencode:$PASSWORD" -X POST http://127.0.0.1:4096/api/pair | jq -er .code)
-printf '%s/auth/connect/%s\n' "${relay%/}" "$code"
-```
-
-Open that link in a browser, or paste it into the app's server-address field. Links work once and expire after five minutes.
+A device keeps one tunnel on the relay that created it, so the relay address stays the same across restarts and recreation, and paired clients reconnect without pairing again. To move to a different relay, delete the tunnel with the OpenTunnel CLI first, then enable pairing again.
 
 ## When the service configuration is unusable
 
@@ -81,5 +96,3 @@ Startup validates `~/.config/opencode/service.json` with OpenCode's own parser a
 
 1. Move the file aside (or delete it).
 2. Recreate the container. The file is regenerated, and the password comes from `OPENCODE_PASSWORD` when that variable is set.
-
-A corrupt `~/.local/state/opencode/service.json` never blocks startup; it is disposable. A stale pid in it (the usual case after recreation) is also harmless.

@@ -63,6 +63,16 @@ if [ "$#" -ge 2 ] && { [ "$1" = opencode ] || [ "$1" = opencode2 ]; } && [ "$2" 
     note "mode=managed; listening on $listen_host:$listen_port; running as $uid:$gid"
 fi
 
+# Mutating service commands act on the pid recorded in the persisted state.
+# Here that state belongs to a previous container instance, and the running
+# server is this container's main process, so those commands must never see it.
+service_mutation=no
+if [ "$#" -ge 3 ] && { [ "$1" = opencode ] || [ "$1" = opencode2 ]; } && [ "$2" = service ]; then
+    case "$3" in
+        set|unset|stop|restart) service_mutation=yes ;;
+    esac
+fi
+
 uid_owner=$(getent passwd "$uid" | cut -d: -f1)
 [ -z "$uid_owner" ] || [ "$uid_owner" = opencode ] || fail "PUID $uid belongs to $uid_owner in this image."
 
@@ -100,6 +110,16 @@ gosu opencode /usr/local/bin/opencode-seed-agents \
 cd /workspace 2>/dev/null || cd /home/opencode || fail 'Neither /workspace nor /home/opencode is usable.'
 
 if [ "$is_serve" = yes ]; then
+    # The persisted state names the server process of a previous container
+    # instance, and OpenCode's service commands signal that pid. In a new
+    # container that pid is some unrelated process, so remove it before
+    # anything can act on it; the server writes fresh state when it starts.
+    state_file=${XDG_STATE_HOME:-/home/opencode/.local/state}/opencode/service.json
+    if [ -e "$state_file" ] || [ -L "$state_file" ]; then
+        rm -f -- "$state_file" \
+            || fail "Could not remove the stale service state at $state_file."
+        note 'service state: cleared runtime state left by a previous container instance'
+    fi
     # Validate the persisted service configuration and keep its password in
     # sync with OPENCODE_PASSWORD before the server starts. A failure here is
     # fatal and says what to do about it.
@@ -120,5 +140,15 @@ esac
 # never fail startup.
 if [ "$is_serve" = yes ]; then
     gosu opencode /usr/bin/env "PATH=$runtime_path" /usr/local/bin/opencode-remote-probe "$@" &
+fi
+if [ "$service_mutation" = yes ]; then
+    # Write configuration only: an empty state directory keeps these commands
+    # from signalling any pid. The change takes effect at the next start, so
+    # recreate the container to apply it.
+    rm -rf /run/opencode-image/service-state
+    install -d -m 0700 -o "$uid" -g "$gid" /run/opencode-image/service-state
+    note "service: '$3' writes configuration only and cannot affect the running server; recreate the container to apply it"
+    exec gosu opencode /usr/bin/env "PATH=$runtime_path" \
+        XDG_STATE_HOME=/run/opencode-image/service-state "$@"
 fi
 exec gosu opencode /usr/bin/env "PATH=$runtime_path" "$@"

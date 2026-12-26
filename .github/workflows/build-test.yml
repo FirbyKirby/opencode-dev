@@ -29,7 +29,21 @@ jobs:
       - name: Build linux/amd64 image
         run: docker build --platform linux/amd64 --tag opencode-foundation:ci .
       - name: Run foundation smoke tests
-        run: sh tests/smoke.sh opencode-foundation:ci
+        run: |
+          sh tests/smoke.sh opencode-foundation:ci &
+          smoke_pid=$!
+          on_signal() {
+            echo "step: caught a signal; smoke.sh alive=$(kill -0 "$smoke_pid" 2>/dev/null && echo yes || echo no)" >&2
+            for c in $(docker ps -aq); do
+              echo "--- container $c" >&2
+              docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} error={{.State.Error}}' "$c" >&2 || true
+              docker logs --tail 15 "$c" 2>&1 | sed -E 's/[A-Za-z0-9_.-]{20,}/<redacted>/g' | cut -c1-160 >&2 || true
+            done
+          }
+          trap on_signal TERM INT HUP
+          wait "$smoke_pid" && status=0 || status=$?
+          echo "step: smoke.sh exited with status $status"
+          exit "$status"
       - name: Verify manifest restoration and recipes
         run: sh tests/persistence.sh opencode-foundation:ci
       - name: Verify native builds, workflows, and rollback

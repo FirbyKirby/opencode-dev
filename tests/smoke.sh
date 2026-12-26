@@ -38,8 +38,9 @@ fail_server() {
 # which phase was running and what the container was doing at that moment.
 phase=startup
 on_signal() {
+    echo "smoke: signal received in phase '$phase'" >&2
     fail_server "terminated by a signal"
-    exit 143
+    exit 99
 }
 trap on_signal TERM INT HUP
 
@@ -199,6 +200,33 @@ printf 'garbage{' > "$fixture/state-fault/.local/state/opencode/service.json"
 sudo chown -R "$uid:$gid" "$fixture/state-fault"
 dry_serve "$fixture/state-fault" "$fixture/state-fault.log"
 expect_in 'a corrupt state file does not block startup' 'mode=managed' "$fixture/state-fault.log"
+
+# The persisted state names the server process of a previous container
+# instance, and OpenCode's service commands signal that pid. Here pid 8 is
+# whatever this container happens to run, so neither a mutation nor a start may
+# act on it.
+stale_home="$fixture/stale-state"
+mkdir -p "$stale_home/.config/opencode" "$stale_home/.local/state/opencode"
+printf '%s' '{"password":"stale-state-password","remote":false}' > "$stale_home/.config/opencode/service.json"
+printf '%s' '{"id":"11111111-1111-1111-1111-111111111111","password":"stale-state-password","pid":8,"url":"http://127.0.0.1:1","version":"2.6.7"}' \
+    > "$stale_home/.local/state/opencode/service.json"
+sudo chown -R "$uid:$gid" "$stale_home"
+
+docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
+    --mount "type=bind,src=$stale_home,dst=/home/opencode" \
+    --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
+    "$image" opencode service set password stale-state-rotated > "$fixture/stale-mutation.log" 2>&1 \
+    || { echo 'Smoke check failed: a mutating service command did not exit cleanly with stale state present.' >&2
+         excerpt "$fixture/stale-mutation.log"; exit 1; }
+expect_in 'a mutation is configuration-only' 'writes configuration only' "$fixture/stale-mutation.log"
+stored_password_is "$stale_home" stale-state-rotated
+
+dry_serve "$stale_home" "$fixture/stale-start.log"
+expect_in 'a server start clears stale state' 'cleared runtime state left by a previous container instance' "$fixture/stale-start.log"
+if docker run --rm --entrypoint sh --mount "type=bind,src=$stale_home,dst=/home/opencode" "$image" -ec \
+    'test -e /home/opencode/.local/state/opencode/service.json'; then
+    echo 'Smoke check failed: a server start left stale service state in place.' >&2; exit 1
+fi
 
 run_fixture bash -ec '
     test "$(id -u)" = 31111
@@ -390,7 +418,8 @@ fi
 # kill inside the container. Report it, then clear it, so this phase measures
 # the container rather than a leftover client.
 phase='leftover clients'
-leftover_clients=$(docker exec "$server" sh -ec "ps -eo args | grep -c '[o]pencode --server'" || printf '0')
+leftover_clients=$(docker exec "$server" sh -ec "ps -eo args | grep -c '[o]pencode --server' || true")
+case ${leftover_clients:-0} in 0|'') leftover_clients=0 ;; esac
 if [ "${leftover_clients:-0}" != 0 ]; then
     echo "Note: clearing $leftover_clients client process(es) left by the TUI step." >&2
     docker exec "$server" sh -ec "pkill -f 'opencode --server'" || true
@@ -409,15 +438,19 @@ docker logs "$server" > "$fixture/server-restart.log" 2>&1 \
     || { fail_server 'docker logs after restart'; exit 1; }
 phase='password after restart'
 expect_in 'an unchanged restart keeps the password' 'password: unchanged' "$fixture/server-restart.log"
+echo 'smoke: in-place restart checks passed' >&2
 if [ -e "$fixture/home/.cache" ]; then
     echo 'Smoke check failed: the home gained a cache directory.' >&2; exit 1
 fi
 
 # Exercise the upstream managed mode and pairing credential across a restart and
 # replacement, without opting in to the public relay on a shared CI runner.
+echo 'smoke: reached replacement phase' >&2
 docker rm -f "$server" >/dev/null
+echo 'smoke: server removed' >&2
 server=
 run_fixture opencode service set password "$password" >/dev/null
+echo 'smoke: fixture password stored' >&2
 start_managed() {
     server=$(docker run -d --publish 127.0.0.1::4096 \
         -e "PUID=$uid" -e "PGID=$gid" \
@@ -428,17 +461,22 @@ start_managed() {
     wait_ready
 }
 start_managed
+echo 'smoke: managed server ready' >&2
 code=$(request --fail --user "opencode:$password" -X POST "http://$address/api/pair" | jq -er '.code')
+echo 'smoke: pair code issued' >&2
 paired=$(request --fail -H 'Accept: application/json' "http://$address/auth/connect/$code" | jq -er '.token')
+echo 'smoke: pairing token redeemed' >&2
 unset code
 check_paired() {
     status=$(request --user "opencode:$paired" -o /dev/null -w '%{http_code}' "http://$address/api/info")
     if [ "$status" != 200 ]; then echo "Paired credential rejected (HTTP $status)." >&2; exit 1; fi
 }
 check_paired
+echo 'smoke: restarting the managed server' >&2
 docker restart "$server" >/dev/null
 address=$(docker port "$server" 4096/tcp)
 wait_ready
+echo 'smoke: restart ready' >&2
 check_paired
 docker rm -f "$server" >/dev/null
 server=
