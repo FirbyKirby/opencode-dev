@@ -75,7 +75,7 @@ The tunnel lines come from a one-shot probe that starts automatically when remot
 
 Remote access is off by default and stays that way until you enable it:
 
-1. In the container's terminal, run `opencode service set remote true`. The first time, the tunnel identity is created on the relay.
+1. In the container's terminal, run `opencode service set remote true`. It provisions the device identity on the relay (the first time) and writes the configuration; if provisioning fails — an unreachable relay, for example — it reports the failure and writes nothing.
 2. Recreate the container. The log should report `remote pairing: enabled, tunnel identity present` and then `remote tunnel: connected …`.
 3. Mint a link for the desktop or mobile app from a terminal **inside the running container** — `opencode pair` is safe and leaves the server running. For a link that works through the relay, ask the server itself (this is the same exchange the apps perform and it changes nothing):
 
