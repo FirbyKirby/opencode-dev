@@ -129,17 +129,19 @@ dry_serve "$fixture/managed-empty" "$fixture/managed-fifth"
 expect_in 'a generated password is announced' 'password: OpenCode will generate one' "$fixture/managed-fifth"
 
 # Any `opencode serve` becomes --service; prove the rewrite with a stand-in
-# binary earlier on PATH than the real one.
+# binary earlier on PATH than the real one. It reports how it was invoked and
+# the arguments after the program name.
 mkdir "$fixture/fakebin"
-printf '%s\n' '#!/bin/sh' 'printf "argv: %s\n" "$*"' > "$fixture/fakebin/opencode"
+printf '%s\n' '#!/bin/sh' 'printf "argv0: %s\nargv: %s\n" "$0" "$*"' > "$fixture/fakebin/opencode"
 chmod 0755 "$fixture/fakebin/opencode"
 docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
     --mount "type=bind,src=$fixture/managed-empty,dst=/home/opencode" \
     --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
     --mount "type=bind,src=$fixture/fakebin,dst=/opt/node/bin" \
     "$image" opencode serve --hostname 127.0.0.1 --port 4099 > "$fixture/managed-argv" 2>&1
+expect_in 'PATH resolves to the stand-in binary first' 'argv0: .*opencode' "$fixture/managed-argv"
 expect_in 'a plain serve command becomes --service' \
-    'argv: opencode serve --service --hostname 127.0.0.1 --port 4099' "$fixture/managed-argv"
+    'argv: serve --service --hostname 127.0.0.1 --port 4099' "$fixture/managed-argv"
 
 # An unusable service configuration fails with an actionable message instead of
 # starting a server that cannot read its own configuration.
