@@ -301,8 +301,9 @@ expect_eq() {  # expect_eq <label> <actual> <expected>
 in_container() {  # in_container <shell command>
     docker exec --user "$uid:$gid" "$incident_container" sh -ec "$1"
 }
-incident_status() {  # incident_status <password>
-    in_container 'curl -s -o /dev/null -w "%{http_code}" --max-time 3 -u "opencode:$1" http://127.0.0.1:4096/api/info'
+incident_status() {  # incident_status <password>  (no shell, so no quoting to get wrong)
+    docker exec --user "$uid:$gid" "$incident_container" \
+        curl -s -o /dev/null -w '%{http_code}' --max-time 3 -u "opencode:$1" http://127.0.0.1:4096/api/info
 }
 incident_home="$fixture/incident-home"; incident_ws="$fixture/incident-ws"
 mkdir -m 0700 "$incident_home" "$incident_ws"
