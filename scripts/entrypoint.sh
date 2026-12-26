@@ -60,6 +60,10 @@ for target in /home/opencode /workspace; do
 done
 
 gosu opencode sh -eu -c 'umask 077; mkdir -p "$HOME/.config" "$HOME/.local/share" "$HOME/.local/state" "$HOME/.ssh"'
+# Seed the global agent instructions on first boot and refresh them only while
+# they are still the image-managed copy. Guidance text must never block startup.
+gosu opencode /usr/local/bin/opencode-seed-agents \
+    || printf 'OpenCode container: could not update the global agent instructions; continuing.\n' >&2
 cd /workspace 2>/dev/null || cd /home/opencode || fail 'Neither /workspace nor /home/opencode is usable.'
 runtime_path="/opt/node/bin:/usr/local/bin:$PATH:$UV_TOOL_BIN_DIR"
 case "${OPENCODE_SKIP_TOOL_SYNC:-0}" in

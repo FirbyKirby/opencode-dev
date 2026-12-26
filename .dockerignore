@@ -8,3 +8,6 @@
 !scripts/fetch-tools.sh
 !scripts/entrypoint.sh
 !scripts/devtool.py
+!scripts/seed-agents.sh
+!image/
+!image/container-agents.md

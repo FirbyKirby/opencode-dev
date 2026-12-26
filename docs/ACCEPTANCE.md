@@ -35,6 +35,10 @@ If another OpenCode container already runs on this Unraid host, choose a distinc
    - Recreate or switch the Repository field to a second candidate tag/revision; confirm config, sessions, and auth survive.
    - Stop the container, switch back to the prior candidate tag, restore the backup if needed, and verify the session returns.
    - *(Optional, opt-in only)* If testing remote pairing on Unraid, switch to managed mode (`opencode serve --service --hostname 0.0.0.0 --port 4096`), enable remote pairing, recreate the container, and verify the same tunnel hostname and paired client reconnect without re-pairing.
+4. **Global agent instructions:**
+   - On a home that has no `~/.config/opencode/AGENTS.md`, confirm the container log reports it was seeded and that `~/.config/opencode/AGENTS.md` plus `~/.config/opencode-image/agents.sha256` exist.
+   - Open a session in a project that is not this image’s repository and ask how to make a newly installed tool survive recreation. The agent should answer with `devtool add`, and name the two persistent paths, without exploring this repository.
+   - Edit the file, recreate, and confirm the edit is intact. Delete it, recreate, and confirm the image wording is seeded again.
 
 ## 4. Record results
 
