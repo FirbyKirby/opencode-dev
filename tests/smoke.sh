@@ -24,6 +24,16 @@ run_fixture() {
         --mount "type=bind,src=$fixture/workspace,dst=/workspace" "$image" "$@"
 }
 
+# When a server-phase check fails, report what the container was doing instead
+# of leaving a bare exit code. Managed mode never logs a password.
+fail_server() {
+    echo "Smoke check failed: $1" >&2
+    docker inspect --format 'container: status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' \
+        "$server" >&2 2>&1 || true
+    docker logs --tail 30 "$server" 2>&1 \
+        | sed -E 's/[A-Za-z0-9_.-]{20,}/<redacted>/g' | cut -c1-160 >&2 || true
+}
+
 if docker run --rm "$image" true > "$fixture/missing-mount" 2>&1; then
     echo 'Startup unexpectedly accepted a missing home mount.' >&2; exit 1
 fi
@@ -315,9 +325,10 @@ docker exec --user "$uid:$gid" "$server" sh -ec '
     pid=$(jq -r .pid /home/opencode/.local/state/opencode/service.json)
     tr "\000" " " < "/proc/$pid/cmdline" | grep -q -- "serve --service"
 ' || { echo 'The server is not running in managed service mode.' >&2; exit 1; }
-docker logs "$server" > "$fixture/server-first.log" 2>&1
-grep -q 'mode=managed' "$fixture/server-first.log"
-grep -q 'password: set from OPENCODE_PASSWORD' "$fixture/server-first.log"
+docker logs "$server" > "$fixture/server-first.log" 2>&1 \
+    || { fail_server 'docker logs on first start'; exit 1; }
+expect_in 'the first start reports the mode' 'mode=managed' "$fixture/server-first.log"
+expect_in 'the first start stores the environment password' 'password: set from OPENCODE_PASSWORD' "$fixture/server-first.log"
 for repo in first second; do
     directory="/workspace/$repo"
     request --fail --user "opencode:$password" --get --data-urlencode "location[directory]=$directory" \
@@ -340,13 +351,16 @@ echo 'Sibling project selection and configuration passed.'
 
 # The root exec environment excludes user tool shims; the server process includes them.
 check_paths() {
-    docker exec "$server" sh -ec 'case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) exit 1 ;; esac'
-    pid=$(jq -er '.pid' "$fixture/info.json")
+    docker exec "$server" sh -ec 'case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) exit 1 ;; esac' \
+        || { echo 'Smoke check failed: a root exec saw the generated-tool directory on PATH.' >&2; return 1; }
+    pid=$(jq -er '.pid' "$fixture/info.json") \
+        || { echo 'Smoke check failed: the server info has no process id.' >&2; return 1; }
     docker exec --user "$uid:$gid" "$server" sh -ec '
         tr "\000" "\n" < "/proc/$1/environ" | grep -q "^PATH=.*:$UV_TOOL_BIN_DIR$"
-    ' sh "$pid" || { echo 'Server process PATH missing the generated-tool directory.' >&2; exit 1; }
+    ' sh "$pid" \
+        || { echo 'Smoke check failed: the server process PATH is missing the generated-tool directory.' >&2; return 1; }
 }
-check_paths
+check_paths || { fail_server 'path checks on first start'; exit 1; }
 
 # Use a PTY and require the TUI to enter its alternate screen and stay alive.
 tui_status=0
@@ -360,13 +374,25 @@ if { [ "$tui_status" -ne 124 ] && [ "$tui_status" -ne 137 ]; } \
     exit 1
 fi
 
-docker restart "$server" >/dev/null
-address=$(docker port "$server" 4096/tcp)
-wait_ready
-check_paths
-docker logs "$server" > "$fixture/server-restart.log" 2>&1
-grep -q 'password: unchanged' "$fixture/server-restart.log"
-test ! -e "$fixture/home/.cache"
+# The TUI step kills its client on the host; an exec'd client can outlive that
+# kill inside the container. Report it, then clear it, so this phase measures
+# the container rather than a leftover client.
+leftover_clients=$(docker exec "$server" sh -ec "ps -eo args | grep -c '[o]pencode --server'" || printf '0')
+if [ "${leftover_clients:-0}" != 0 ]; then
+    echo "Note: clearing $leftover_clients client process(es) left by the TUI step." >&2
+    docker exec "$server" sh -ec "pkill -f 'opencode --server'" || true
+fi
+
+docker restart "$server" >/dev/null || { fail_server 'docker restart'; exit 1; }
+address=$(docker port "$server" 4096/tcp) || { fail_server 'published port after restart'; exit 1; }
+wait_ready || { fail_server 'readiness after restart'; exit 1; }
+check_paths || { fail_server 'path checks after restart'; exit 1; }
+docker logs "$server" > "$fixture/server-restart.log" 2>&1 \
+    || { fail_server 'docker logs after restart'; exit 1; }
+expect_in 'an unchanged restart keeps the password' 'password: unchanged' "$fixture/server-restart.log"
+if [ -e "$fixture/home/.cache" ]; then
+    echo 'Smoke check failed: the home gained a cache directory.' >&2; exit 1
+fi
 
 # Exercise the upstream managed mode and pairing credential across a restart and
 # replacement, without opting in to the public relay on a shared CI runner.
