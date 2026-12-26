@@ -7,6 +7,7 @@ container=
 cleanup() {
     if [ -n "$container" ]; then docker rm -f "$container" >/dev/null || true; fi
     if [ -n "${managed_container:-}" ]; then docker rm -f "$managed_container" >/dev/null || true; fi
+    if [ -n "${incident_container:-}" ]; then docker rm -f "$incident_container" >/dev/null || true; fi
     sudo rm -rf -- "$fixture"
 }
 trap cleanup EXIT
@@ -285,3 +286,61 @@ test "$(managed_status pairing-two)" = 200
 docker logs "$managed_container" 2>&1 | grep -q 'paired clients must sign in again'
 stop_managed_fixture
 echo 'Managed service password synchronisation and pairing continuity passed.'
+
+# A mutating service command inside a *running* server container must not touch
+# that server. The CLI is fronted by a shim that hands those commands an empty
+# state directory, so there is no recorded pid for them to signal. This is the
+# command that used to stop the container.
+incident_home="$fixture/incident-home"; incident_ws="$fixture/incident-ws"
+mkdir -m 0700 "$incident_home" "$incident_ws"
+incident_container=$(docker run -d -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
+    -e OPENCODE_PASSWORD=incident-one \
+    --mount "type=bind,src=$incident_home,dst=/home/opencode" \
+    --mount "type=bind,src=$incident_ws,dst=/workspace" "$image")
+incident_status() {
+    docker exec --user "$uid:$gid" "$incident_container" sh -ec \
+        'curl -s -o /dev/null -w "%{http_code}" --max-time 3 -u "opencode:$1" http://127.0.0.1:4096/api/info' sh "$1"
+}
+ready=no
+for attempt in $(seq 1 60); do
+    if [ "$(incident_status incident-one)" = 200 ]; then ready=yes; break; fi
+    sleep 1
+done
+[ "$ready" = yes ] || { echo 'The incident fixture server did not become ready.' >&2; exit 1; }
+incident_state="$incident_home/.local/state/opencode/service.json"
+before_state=$(sha256sum < "$incident_state" | cut -c1-16)
+before_pid=$(jq -r .pid "$incident_state")
+
+# set: writes configuration, explains itself, and leaves the server alone.
+set_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service set password incident-two 2>&1); status=$?
+[ "$status" = 0 ] || { echo "service set exited $status: $set_output" >&2; exit 1; }
+printf '%s' "$set_output" | grep -q 'service configuration updated (key: password)' \
+    || { echo "service set did not explain itself: $set_output" >&2; exit 1; }
+printf '%s' "$set_output" | grep -q 'recreate the container to apply it' \
+    || { echo "service set did not say how to apply the change: $set_output" >&2; exit 1; }
+test "$(jq -r .password "$incident_home/.config/opencode/service.json")" = incident-two
+test "$(incident_status incident-one)" = 200
+test "$(incident_status incident-two)" = 401
+
+# start, stop, restart: refused with an explanation, and harmless.
+for refused in start stop restart; do
+    refuse_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service "$refused" 2>&1); status=$?
+    [ "$status" = 1 ] || { echo "service $refused exited $status (expected 1): $refuse_output" >&2; exit 1; }
+    printf '%s' "$refuse_output" | grep -q '^OpenCode container: ' \
+        || { echo "service $refused did not explain itself: $refuse_output" >&2; exit 1; }
+    test "$(incident_status incident-one)" = 200 \
+        || { echo "service $refused stopped the server." >&2; exit 1; }
+done
+
+# Reads still see the real service, and none of this touched live state.
+read_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service get remote 2>&1)
+case "$read_output" in
+    'OpenCode container:'*) echo 'A read-only service command was intercepted.' >&2; exit 1 ;;
+esac
+test "$(sha256sum < "$incident_state" | cut -c1-16)" = "$before_state" \
+    || { echo 'A service command modified the live service state.' >&2; exit 1; }
+test "$(jq -r .pid "$incident_state")" = "$before_pid" \
+    || { echo 'The server process changed during the service commands.' >&2; exit 1; }
+docker rm -f "$incident_container" >/dev/null || true
+incident_container=
+echo 'Mutating service commands inside a running server no longer affect it.'

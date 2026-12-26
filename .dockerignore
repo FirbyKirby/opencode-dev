@@ -11,5 +11,6 @@
 !scripts/seed-agents.sh
 !scripts/service-prepare.sh
 !scripts/remote-probe.sh
+!scripts/opencode-shim
 !image/
 !image/container-agents.md

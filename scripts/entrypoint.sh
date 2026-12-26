@@ -3,7 +3,7 @@ set -eu
 
 # Initialization runs as root, including on restarts. Only use trusted paths.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
-runtime_path="/opt/node/bin:/usr/local/bin:$PATH:$UV_TOOL_BIN_DIR"
+runtime_path="/opt/opencode-image/bin:/opt/node/bin:/usr/local/bin:$PATH:$UV_TOOL_BIN_DIR"
 
 fail() { printf 'OpenCode container: %s\n' "$*" >&2; exit 1; }
 note() { printf 'OpenCode container: %s\n' "$*" >&2; }
@@ -61,16 +61,6 @@ if [ "$#" -ge 2 ] && { [ "$1" = opencode ] || [ "$1" = opencode2 ]; } && [ "$2" 
         esac
     done
     note "mode=managed; listening on $listen_host:$listen_port; running as $uid:$gid"
-fi
-
-# Mutating service commands act on the pid recorded in the persisted state.
-# Here that state belongs to a previous container instance, and the running
-# server is this container's main process, so those commands must never see it.
-service_mutation=no
-if [ "$#" -ge 3 ] && { [ "$1" = opencode ] || [ "$1" = opencode2 ]; } && [ "$2" = service ]; then
-    case "$3" in
-        set|unset|stop|restart) service_mutation=yes ;;
-    esac
 fi
 
 uid_owner=$(getent passwd "$uid" | cut -d: -f1)
@@ -140,15 +130,5 @@ esac
 # never fail startup.
 if [ "$is_serve" = yes ]; then
     gosu opencode /usr/bin/env "PATH=$runtime_path" /usr/local/bin/opencode-remote-probe "$@" &
-fi
-if [ "$service_mutation" = yes ]; then
-    # Write configuration only: an empty state directory keeps these commands
-    # from signalling any pid. The change takes effect at the next start, so
-    # recreate the container to apply it.
-    rm -rf /run/opencode-image/service-state
-    install -d -m 0700 -o "$uid" -g "$gid" /run/opencode-image/service-state
-    note "service: '$3' writes configuration only and cannot affect the running server; recreate the container to apply it"
-    exec gosu opencode /usr/bin/env "PATH=$runtime_path" \
-        XDG_STATE_HOME=/run/opencode-image/service-state "$@"
 fi
 exec gosu opencode /usr/bin/env "PATH=$runtime_path" "$@"

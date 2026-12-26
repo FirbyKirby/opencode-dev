@@ -58,6 +58,10 @@ COPY --chmod=0755 scripts/entrypoint.sh /usr/local/bin/opencode-entrypoint
 COPY --chmod=0755 scripts/devtool.py /usr/local/bin/devtool
 COPY --chmod=0755 scripts/seed-agents.sh /usr/local/bin/opencode-seed-agents
 COPY --chmod=0755 scripts/service-prepare.sh /usr/local/bin/opencode-service-prepare
+# Front for the CLI that keeps mutating service commands from acting on the
+# running server. It is first on PATH, so every context gets it by default.
+COPY --chmod=0755 scripts/opencode-shim /opt/opencode-image/bin/opencode
+COPY --chmod=0755 scripts/opencode-shim /opt/opencode-image/bin/opencode2
 COPY --chmod=0755 scripts/remote-probe.sh /usr/local/bin/opencode-remote-probe
 # Global agent instructions, seeded into the mounted home by the entrypoint.
 # This file is loaded into every session's context, so keep it small.
@@ -73,7 +77,7 @@ ENV HOME=/home/opencode \
     EDITOR=nano \
     OPENCODE_NODE_VERSION=${NODE_VERSION} \
     BUN_RUNTIME_TRANSPILER_CACHE_PATH=0 \
-    PATH=/opt/node/bin:$PATH \
+    PATH=/opt/opencode-image/bin:/opt/node/bin:$PATH \
     XDG_CACHE_HOME=/var/cache/opencode-image \
     XDG_RUNTIME_DIR=/run/opencode-image \
     TMPDIR=/var/tmp/opencode-image \

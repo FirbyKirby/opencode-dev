@@ -148,18 +148,20 @@ sudo chown "$uid:$gid" "$fixture/managed-empty"
 dry_serve "$fixture/managed-empty" "$fixture/managed-fifth"
 expect_in 'a generated password is announced' 'password: OpenCode will generate one' "$fixture/managed-fifth"
 
-# Any `opencode serve` becomes --service; prove the rewrite with a stand-in
-# binary earlier on PATH than the real one. It reports how it was invoked and
-# the arguments after the program name.
+# Any `opencode serve` becomes --service; prove the rewrite with a stand-in in
+# place of the CLI shim, which is first on PATH. It reports how it was invoked
+# and the arguments after the program name.
 mkdir "$fixture/fakebin"
 printf '%s\n' '#!/bin/sh' 'printf "argv0: %s\nargv: %s\n" "$0" "$*"' > "$fixture/fakebin/opencode"
 chmod 0755 "$fixture/fakebin/opencode"
+mkdir "$fixture/argv-home"
+sudo chown "$uid:$gid" "$fixture/argv-home"
 docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
-    --mount "type=bind,src=$fixture/managed-empty,dst=/home/opencode" \
+    --mount "type=bind,src=$fixture/argv-home,dst=/home/opencode" \
     --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
-    --mount "type=bind,src=$fixture/fakebin,dst=/opt/node/bin" \
+    --mount "type=bind,src=$fixture/fakebin,dst=/opt/opencode-image/bin" \
     "$image" opencode serve --hostname 127.0.0.1 --port 4099 > "$fixture/managed-argv" 2>&1
-expect_in 'PATH resolves to the stand-in binary first' 'argv0: .*opencode' "$fixture/managed-argv"
+expect_in 'PATH resolves to the stand-in first' 'argv0: .*opencode' "$fixture/managed-argv"
 expect_in 'a plain serve command becomes --service' \
     'argv: serve --service --hostname 127.0.0.1 --port 4099' "$fixture/managed-argv"
 
@@ -218,7 +220,10 @@ docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
     "$image" opencode service set password stale-state-rotated > "$fixture/stale-mutation.log" 2>&1 \
     || { echo 'Smoke check failed: a mutating service command did not exit cleanly with stale state present.' >&2
          excerpt "$fixture/stale-mutation.log"; exit 1; }
-expect_in 'a mutation is configuration-only' 'writes configuration only' "$fixture/stale-mutation.log"
+expect_in 'a mutation reports the configuration update' \
+    'service configuration updated (key: password)' "$fixture/stale-mutation.log"
+expect_in 'a mutation explains how to apply it' \
+    'recreate the container to apply it' "$fixture/stale-mutation.log"
 stored_password_is "$stale_home" stale-state-rotated
 
 dry_serve "$stale_home" "$fixture/stale-start.log"
@@ -260,6 +265,10 @@ run_fixture bash -ec '
     for helper in opencode-service-prepare opencode-remote-probe opencode-seed-agents devtool; do
         test -x "/usr/local/bin/$helper" || { echo "Missing helper: $helper" >&2; exit 1; }
     done
+    # The CLI shim is what a bare `opencode` resolves to, so every context gets
+    # the protection by default.
+    test "$(command -v opencode)" = /opt/opencode-image/bin/opencode
+    test "$(command -v opencode2)" = /opt/opencode-image/bin/opencode2
     opencode service get remote >/dev/null
     if curl -fsSL https://api.github.com/repos/anomalyco/opencode/releases/latest > "$TMPDIR/upstream.json" 2>/dev/null; then
         jq -er ".tag_name | sub(\"^v\"; \"\")" "$TMPDIR/upstream.json" | grep -Eq "^[0-9]+\.[0-9]+\.[0-9]+$"
