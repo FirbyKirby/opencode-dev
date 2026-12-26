@@ -271,12 +271,12 @@ expect_denied() {
 wait_ready
 expect_denied
 expect_denied --user opencode:wrong-test-password
-# The server runs as the managed service, and the entrypoint reported it.
-docker exec "$server" sh -ec '
-    for f in /proc/[0-9]*/cmdline; do
-        tr "\000" " " < "$f" 2>/dev/null | grep -q -- "--service" && exit 0
-    done
-    exit 1
+# The server runs as the managed service, and the entrypoint reported it. The
+# state file names the running process, so check that one process rather than
+# scanning /proc for a pattern this command line itself contains.
+docker exec --user "$uid:$gid" "$server" sh -ec '
+    pid=$(jq -r .pid /home/opencode/.local/state/opencode/service.json)
+    tr "\000" " " < "/proc/$pid/cmdline" | grep -q -- "serve --service"
 ' || { echo 'The server is not running in managed service mode.' >&2; exit 1; }
 docker logs "$server" > "$fixture/server-first.log" 2>&1
 grep -q 'mode=managed' "$fixture/server-first.log"
