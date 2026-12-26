@@ -87,6 +87,17 @@ install -d -m 0700 -o "$uid" -g "$gid" \
     /var/lib/opencode-image/manifest /var/lib/opencode-image/go /var/lib/opencode-image/cargo \
     /var/lib/opencode-image/rustup
 
+# Container-local only, never under either mount: a previous image or a
+# build-time step may have left entries here that the runtime user cannot
+# write (the CLI keeps helper binaries under the cache directory). Repair
+# ownership when something is off, and only then.
+for directory in /var/cache/opencode-image /run/opencode-image /var/tmp/opencode-image; do
+    if [ -n "$(find "$directory" ! -user "$uid" -print -quit 2>/dev/null)" ]; then
+        chown -R "$uid:$gid" "$directory"
+        note "state directories: repaired ownership of $directory"
+    fi
+done
+
 for target in /home/opencode /workspace; do
     gosu opencode test -w "$target" && gosu opencode test -x "$target" \
         || fail "$target is not writable and searchable by $uid:$gid. Check the host mount's ownership and permissions."

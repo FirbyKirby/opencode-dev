@@ -125,6 +125,11 @@ RUN set -eu; \
         || { printf 'Managed service support is not available in this build.\n' >&2; exit 1; }; \
     rm -rf "$scratch"
 
+# Build-time checks run the CLI as root, which creates state under the
+# container-local directories this image hands to the runtime user. Ship none
+# of it: the entrypoint recreates these directories with the right ownership.
+RUN rm -rf /var/cache/opencode-image /run/opencode-image /var/tmp/opencode-image
+
 WORKDIR /home/opencode
 EXPOSE 4096
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/opencode-entrypoint"]

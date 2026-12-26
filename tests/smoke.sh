@@ -44,6 +44,14 @@ on_signal() {
 }
 trap on_signal TERM INT HUP
 
+# The image ships no state under the container-local directories: build-time
+# checks run as root and must not bake entries the runtime user cannot write.
+if docker run --rm --entrypoint sh "$image" -ec 'test -e /var/cache/opencode-image/opencode'; then
+    echo 'The image ships build-time state under the container-local cache.' >&2; exit 1
+fi
+if docker run --rm --entrypoint sh "$image" -ec 'test -e /var/tmp/opencode-image/opencode'; then
+    echo 'The image ships build-time state under the container-local temporary directory.' >&2; exit 1
+fi
 if docker run --rm "$image" true > "$fixture/missing-mount" 2>&1; then
     echo 'Startup unexpectedly accepted a missing home mount.' >&2; exit 1
 fi
@@ -265,6 +273,15 @@ run_fixture bash -ec '
     for helper in opencode-service-prepare opencode-remote-probe opencode-seed-agents devtool; do
         test -x "/usr/local/bin/$helper" || { echo "Missing helper: $helper" >&2; exit 1; }
     done
+    # Container-local state directories belong to the runtime user, and the
+    # terminal helper directory used by the app must be creatable there.
+    for directory in /var/cache/opencode-image /run/opencode-image /var/tmp/opencode-image; do
+        if [ -n "$(find "$directory" ! -user "$(id -u)" -print -quit 2>/dev/null)" ]; then
+            echo "Unexpected owner under $directory" >&2; exit 1
+        fi
+    done
+    mkdir -p "$XDG_CACHE_HOME/opencode/bin/opencode-pty"
+    test -w "$XDG_CACHE_HOME/opencode/bin"
     # The CLI shim is what a bare `opencode` resolves to, so every context gets
     # the protection by default.
     test "$(command -v opencode)" = /opt/opencode-image/bin/opencode
