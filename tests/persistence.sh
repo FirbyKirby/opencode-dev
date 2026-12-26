@@ -316,7 +316,7 @@ set_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode servi
 [ "$status" = 0 ] || { echo "service set exited $status: $set_output" >&2; exit 1; }
 printf '%s' "$set_output" | grep -q 'service configuration updated (key: password)' \
     || { echo "service set did not explain itself: $set_output" >&2; exit 1; }
-printf '%s' "$set_output" | grep -q 'recreate the container to apply it' \
+printf '%s' "$set_output" | grep -q 'restart the container to apply it' \
     || { echo "service set did not say how to apply the change: $set_output" >&2; exit 1; }
 test "$(jq -r .password "$incident_home/.config/opencode/service.json")" = incident-two
 test "$(incident_status incident-one)" = 200

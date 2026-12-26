@@ -40,7 +40,7 @@ development agent needs, while keeping the persistent setup simple and secure.
   across restarts and recreation. Startup reconciles the service password with
   `OPENCODE_PASSWORD`, reports status without printing secrets, and verifies
   that an enabled tunnel is really reachable. Service configuration changes are
-  write-only and apply when the container is recreated; commands that would
+  write-only and apply when the container is restarted; commands that would
   stop the running server are refused with an explanation.
   See [docs/SERVICE.md](docs/SERVICE.md).
 - Honors the `TZ` environment variable (timezone-data is bundled); Unraid's

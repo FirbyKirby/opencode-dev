@@ -31,7 +31,7 @@ jobs:
           sh -n scripts/entrypoint.sh
           sh -n scripts/seed-agents.sh
           sh -n scripts/service-prepare.sh
-sh -n scripts/opencode-shim
+          sh -n scripts/opencode-shim
           sh -n scripts/remote-probe.sh
           sh -n tests/smoke.sh
           sh -n tests/persistence.sh

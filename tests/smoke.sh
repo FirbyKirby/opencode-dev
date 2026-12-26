@@ -223,7 +223,7 @@ docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
 expect_in 'a mutation reports the configuration update' \
     'service configuration updated (key: password)' "$fixture/stale-mutation.log"
 expect_in 'a mutation explains how to apply it' \
-    'recreate the container to apply it' "$fixture/stale-mutation.log"
+    'restart the container to apply it' "$fixture/stale-mutation.log"
 stored_password_is "$stale_home" stale-state-rotated
 
 dry_serve "$stale_home" "$fixture/stale-start.log"
