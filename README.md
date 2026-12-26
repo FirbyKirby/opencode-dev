@@ -33,8 +33,14 @@ development agent needs, while keeping the persistent setup simple and secure.
   the persistence boundary, `devtool`, and the secrets policy in every project
   without exploration. Image updates refresh it only while it is unmodified.
   See [docs/TOOLS.md](docs/TOOLS.md).
-- `.ssh`, Git and `gh` authentication, OpenCode sessions, and remote-pairing
-  state persist across container recreation.
+- `.ssh`, Git and `gh` authentication, OpenCode sessions, and the managed
+  service configuration persist across container recreation.
+- OpenCode runs as its **managed service**, the mode the desktop and mobile apps
+  pair with and the only one that keeps a remote pairing tunnel connected
+  across restarts and recreation. Startup reconciles the service password with
+  `OPENCODE_PASSWORD`, reports status without printing secrets, and verifies
+  that an enabled tunnel is really reachable.
+  See [docs/SERVICE.md](docs/SERVICE.md).
 - Honors the `TZ` environment variable (timezone-data is bundled); Unraid's
   template exposes a **Timezone** field, and the default is UTC.
 - A validated Unraid Docker template (`unraid/opencode.xml`) built around
@@ -101,9 +107,10 @@ recovery mode.
 
 ## Security
 
-- The server is authenticated with `OPENCODE_PASSWORD` and listens only as
-  configured. Use a stable, unique password; integration with a public relay
-  is opt-in.
+- The server authenticates with `OPENCODE_PASSWORD`, which startup stores as the
+  managed service password (replacing it only when it differs, so existing
+  pairings survive). Use a stable, unique password; remote access is opt-in and
+  a startup probe reports whether an enabled tunnel is actually reachable.
 - `/home/opencode` contains credentials: treat its appdata directory and any
   backups as secret-bearing, and keep them out of Git.
 - Container-local sudo allows package installation inside the container; it
@@ -134,6 +141,7 @@ failures open an `auto-release` issue and leave `latest` untouched. Manual
 - [docs/RELEASING.md](docs/RELEASING.md) — release and versioning runbook
 - [docs/UNRAID.md](docs/UNRAID.md) — Unraid template installation
 - [docs/TOOLS.md](docs/TOOLS.md) — `devtool` reference and recovery
+- [docs/SERVICE.md](docs/SERVICE.md) — managed service, password, remote pairing
 - [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) — release checklist
 - [AGENTS.md](AGENTS.md) — project guidance for coding agents
 

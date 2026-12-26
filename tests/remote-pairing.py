@@ -149,6 +149,25 @@ def run(image, fixture, cli):
     def local_url():
         return "http://" + docker("port", server, "4096/tcp", what="Local port lookup")
 
+    def assert_startup_logs(phase):
+        logs = docker("logs", server, what=f"{phase}: container logs")
+        for needle in ("mode=managed", "remote pairing: enabled"):
+            if needle not in logs:
+                raise TestFailure(f"{phase}: startup logs did not report {needle!r}")
+
+    def assert_probe_reports_connected(phase):
+        try:
+            result = subprocess.run(
+                ["docker", "exec", "--user", f"{os.getuid()}:{os.getgid()}",
+                 server, "/usr/local/bin/opencode-remote-probe"],
+                capture_output=True, text=True, timeout=200, check=False,
+            )
+        except subprocess.TimeoutExpired:
+            raise TestFailure(f"{phase}: the remote availability probe did not finish") from None
+        if "remote tunnel: connected" not in (result.stdout + result.stderr):
+            raise TestFailure(f"{phase}: the remote availability probe did not report a connected tunnel")
+        print(f"{phase}: startup logs and the remote availability probe report a connected tunnel.", flush=True)
+
     try:
         docker("run", "--rm", *flags, image, "opencode", "service", "set", "password", password,
                what="Persisting fixture password")
@@ -156,6 +175,8 @@ def run(image, fixture, cli):
                what="Disposable relay provisioning", timeout=190)
         local = start()
         relay = wait_online(local, password, "Initial start")
+        assert_startup_logs("Initial start")
+        assert_probe_reports_connected("Initial start")
         status, _ = request(relay + "/api/info")
         if status not in (401, 403):
             raise TestFailure("The exposed fixture did not reject an unauthenticated request")
@@ -171,6 +192,8 @@ def run(image, fixture, cli):
 
         def verify(phase, local):
             wait_online(local, password, phase, expected_url=relay)
+            assert_startup_logs(phase)
+            assert_probe_reports_connected(phase)
             restored = json_request(
                 relay + "/api/session/" + quote(session_id, safe=""), credential=paired,
                 what=f"{phase}: session fetch with original paired credential",

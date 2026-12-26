@@ -1,6 +1,6 @@
 # Temporary and restorable tools
 
-Run `devtool` as `opencode`, for example from an OpenCode terminal. The baseline tools are already installed. Use project lockfiles and environments for application libraries.
+Run `devtool` as `opencode`, for example from an OpenCode terminal. The baseline tools are already installed. Use project lockfiles and environments for application libraries. The container's own credential, tunnel, and remote-pairing behaviour is documented in [Managed service, authentication, and remote pairing](SERVICE.md).
 
 Tools installed with `devtool add uv-tool <name>` are placed on `PATH` for the
 OpenCode server and for interactive non-root shells (via `/etc/bash.bashrc`).

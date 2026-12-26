@@ -39,10 +39,110 @@ if docker run --rm -e "PUID=$uid" -e "PGID=$gid" \
     echo 'Startup unexpectedly accepted a read-only workspace.' >&2; exit 1
 fi
 grep -q '/workspace is not writable' "$fixture/readonly-workspace"
-if run_fixture opencode serve > "$fixture/missing-password" 2>&1; then
-    echo 'Startup unexpectedly accepted a missing server password.' >&2; exit 1
+# The image serves the managed service only; the stdio transport is refused.
+if run_fixture opencode serve --stdio > "$fixture/stdio-transport" 2>&1; then
+    echo 'Startup unexpectedly accepted the stdio transport.' >&2; exit 1
 fi
-grep -q 'Set OPENCODE_PASSWORD' "$fixture/missing-password"
+grep -q 'stdio transport is not supported' "$fixture/stdio-transport"
+
+# Managed service startup: status lines, password synchronisation, argument
+# rewriting, and unusable configurations. `serve --help` reaches the same
+# entrypoint path without binding a port, and no fixture opens a tunnel.
+dry_serve() {
+    dry_home=$1 dry_output=$2
+    shift 2
+    docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 "$@" \
+        --mount "type=bind,src=$dry_home,dst=/home/opencode" \
+        --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
+        "$image" opencode serve --help > "$dry_output" 2>&1
+}
+stored_password_is() {
+    docker run --rm --entrypoint sh --mount "type=bind,src=$1,dst=/home/opencode" "$image" -ec \
+        "test \"\$(jq -r .password /home/opencode/.config/opencode/service.json)\" = $2"
+}
+
+mkdir "$fixture/managed-home"
+sudo chown "$uid:$gid" "$fixture/managed-home"
+dry_serve "$fixture/managed-home" "$fixture/managed-first" -e OPENCODE_PASSWORD=smoke-managed-password
+grep -q 'mode=managed' "$fixture/managed-first"
+grep -q 'listening on 0.0.0.0:4096' "$fixture/managed-first"
+grep -q 'password: set from OPENCODE_PASSWORD' "$fixture/managed-first"
+grep -q 'service configuration: created' "$fixture/managed-first"
+grep -q 'remote pairing: disabled' "$fixture/managed-first"
+grep -q 'tools: manifest skipped (recovery mode)' "$fixture/managed-first"
+if grep -q 'remote tunnel:' "$fixture/managed-first"; then
+    echo 'The remote probe spoke with remote pairing disabled.' >&2; exit 1
+fi
+stored_password_is "$fixture/managed-home" smoke-managed-password
+
+managed_config="$fixture/managed-home/.config/opencode/service.json"
+before=$(stat -c '%i:%Y' "$managed_config")
+dry_serve "$fixture/managed-home" "$fixture/managed-second" -e OPENCODE_PASSWORD=smoke-managed-password
+grep -q 'password: unchanged' "$fixture/managed-second"
+test "$(stat -c '%i:%Y' "$managed_config")" = "$before"
+
+dry_serve "$fixture/managed-home" "$fixture/managed-third" -e OPENCODE_PASSWORD=smoke-managed-rotated
+grep -q 'password: replaced from OPENCODE_PASSWORD (paired clients must sign in again)' "$fixture/managed-third"
+stored_password_is "$fixture/managed-home" smoke-managed-rotated
+
+dry_serve "$fixture/managed-home" "$fixture/managed-fourth"
+grep -q 'password: using the stored service password' "$fixture/managed-fourth"
+
+mkdir "$fixture/managed-empty"
+sudo chown "$uid:$gid" "$fixture/managed-empty"
+dry_serve "$fixture/managed-empty" "$fixture/managed-fifth"
+grep -q 'password: OpenCode will generate one' "$fixture/managed-fifth"
+
+# Any `opencode serve` becomes --service; prove the rewrite with a stand-in
+# binary earlier on PATH than the real one.
+mkdir "$fixture/fakebin"
+printf '%s\n' '#!/bin/sh' 'printf "argv: %s\n" "$*"' > "$fixture/fakebin/opencode"
+chmod 0755 "$fixture/fakebin/opencode"
+docker run --rm -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
+    --mount "type=bind,src=$fixture/managed-empty,dst=/home/opencode" \
+    --mount "type=bind,src=$fixture/workspace,dst=/workspace" \
+    --mount "type=bind,src=$fixture/fakebin,dst=/opt/node/bin" \
+    "$image" opencode serve --hostname 127.0.0.1 --port 4099 > "$fixture/managed-argv" 2>&1
+grep -q 'argv: opencode serve --service --hostname 127.0.0.1 --port 4099' "$fixture/managed-argv"
+
+# An unusable service configuration fails with an actionable message instead of
+# starting a server that cannot read its own configuration.
+fault() {
+    fault_name=$1 fault_mode=$2 fault_content=$3 fault_reason=$4
+    fault_home="$fixture/fault-$fault_name"
+    mkdir -p "$fault_home/.config/opencode"
+    case "$fault_mode" in
+        file) printf '%s' "$fault_content" > "$fault_home/.config/opencode/service.json" ;;
+        unreadable)
+            printf '%s' "$fault_content" > "$fault_home/.config/opencode/service.json"
+            chmod 000 "$fault_home/.config/opencode/service.json" ;;
+        directory)
+            rmdir "$fault_home/.config/opencode"
+            mkdir -p "$fault_home/.config/opencode/service.json" ;;
+        symlink) ln -s /nonexistent "$fault_home/.config/opencode/service.json" ;;
+    esac
+    sudo chown -R "$uid:$gid" "$fault_home"
+    if dry_serve "$fault_home" "$fixture/fault-$fault_name.log"; then
+        echo "Unusable service configuration $fault_name was accepted." >&2; exit 1
+    fi
+    grep -q '/home/opencode/.config/opencode/service.json' "$fixture/fault-$fault_name.log"
+    grep -q 'recreate the container' "$fixture/fault-$fault_name.log"
+    grep -q "$fault_reason" "$fixture/fault-$fault_name.log"
+}
+fault array       file        '[]'                   'it is not a JSON object'
+fault wrong-type  file        '{"password":123}'     'a value has the wrong type'
+fault truncated   file        '{"password":"abc"'    'it is not valid JSON'
+fault unreadable  unreadable  '{"password":"abc"}'   'cannot be read by the container user'
+fault directory   directory   ''                     'is not a regular file'
+fault symlink     symlink     ''                     'is a symbolic link'
+
+# A corrupt state file is disposable and does not block startup.
+mkdir -p "$fixture/state-fault/.config/opencode" "$fixture/state-fault/.local/state/opencode"
+printf '%s' '{"password":"state-fault-password"}' > "$fixture/state-fault/.config/opencode/service.json"
+printf 'garbage{' > "$fixture/state-fault/.local/state/opencode/service.json"
+sudo chown -R "$uid:$gid" "$fixture/state-fault"
+dry_serve "$fixture/state-fault" "$fixture/state-fault.log"
+grep -q 'mode=managed' "$fixture/state-fault.log"
 
 run_fixture bash -ec '
     test "$(id -u)" = 31111
@@ -73,6 +173,10 @@ run_fixture bash -ec '
     done
     test ! -e /var/run/docker.sock
     case ":$PATH:" in *":$UV_TOOL_BIN_DIR:"*) ;; *) exit 1 ;; esac
+    for helper in opencode-service-prepare opencode-remote-probe opencode-seed-agents devtool; do
+        test -x "/usr/local/bin/$helper" || { echo "Missing helper: $helper" >&2; exit 1; }
+    done
+    opencode service get remote >/dev/null
     if curl -fsSL https://api.github.com/repos/anomalyco/opencode/releases/latest > "$TMPDIR/upstream.json" 2>/dev/null; then
         jq -er ".tag_name | sub(\"^v\"; \"\")" "$TMPDIR/upstream.json" | grep -Eq "^[0-9]+\.[0-9]+\.[0-9]+$"
     else
@@ -167,6 +271,16 @@ expect_denied() {
 wait_ready
 expect_denied
 expect_denied --user opencode:wrong-test-password
+# The server runs as the managed service, and the entrypoint reported it.
+docker exec "$server" sh -ec '
+    for f in /proc/[0-9]*/cmdline; do
+        tr "\000" " " < "$f" 2>/dev/null | grep -q -- "--service" && exit 0
+    done
+    exit 1
+' || { echo 'The server is not running in managed service mode.' >&2; exit 1; }
+docker logs "$server" > "$fixture/server-first.log" 2>&1
+grep -q 'mode=managed' "$fixture/server-first.log"
+grep -q 'password: set from OPENCODE_PASSWORD' "$fixture/server-first.log"
 for repo in first second; do
     directory="/workspace/$repo"
     request --fail --user "opencode:$password" --get --data-urlencode "location[directory]=$directory" \
@@ -213,6 +327,8 @@ docker restart "$server" >/dev/null
 address=$(docker port "$server" 4096/tcp)
 wait_ready
 check_paths
+docker logs "$server" > "$fixture/server-restart.log" 2>&1
+grep -q 'password: unchanged' "$fixture/server-restart.log"
 test ! -e "$fixture/home/.cache"
 
 # Exercise the upstream managed mode and pairing credential across a restart and

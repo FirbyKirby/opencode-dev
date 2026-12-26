@@ -3,8 +3,10 @@ set -eu
 
 # Initialization runs as root, including on restarts. Only use trusted paths.
 export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+runtime_path="/opt/node/bin:/usr/local/bin:$PATH:$UV_TOOL_BIN_DIR"
 
 fail() { printf 'OpenCode container: %s\n' "$*" >&2; exit 1; }
+note() { printf 'OpenCode container: %s\n' "$*" >&2; }
 
 uid=${PUID:-1000}
 gid=${PGID:-1000}
@@ -19,15 +21,46 @@ done
 [ "$(stat -c '%d:%i' /home/opencode)" != "$(stat -c '%d:%i' /workspace)" ] \
     || fail 'Mount distinct host directories at /home/opencode and /workspace.'
 
+# This image serves OpenCode's managed service only: it is the mode that keeps
+# a remote pairing tunnel connected across restarts and recreation. Any
+# `opencode serve` command becomes --service; the stdio transport has no
+# managed equivalent and is refused.
+is_serve=no
+listen_host=0.0.0.0
+listen_port=4096
 if [ "$#" -ge 2 ] && { [ "$1" = opencode ] || [ "$1" = opencode2 ]; } && [ "$2" = serve ]; then
-    managed=no
+    is_serve=yes
+    has_service=no
+    has_stdio=no
     for arg in "$@"; do
-        if [ "$arg" = --service ]; then managed=yes; fi
+        case "$arg" in
+            --service) has_service=yes ;;
+            --stdio) has_stdio=yes ;;
+        esac
     done
-    # Upstream's managed mode uses its own persisted service credential.
-    if [ "$managed" = no ]; then
-        [ -n "${OPENCODE_PASSWORD:-}" ] || fail 'Set OPENCODE_PASSWORD before starting the server.'
+    [ "$has_stdio" = no ] || fail 'This image runs OpenCode in managed service mode; the stdio transport is not supported.'
+    if [ "$has_service" = no ]; then
+        shift 2
+        set -- opencode serve --service "$@"
     fi
+    expect=''
+    for arg in "$@"; do
+        if [ -n "$expect" ]; then
+            case "$expect" in
+                host) listen_host=$arg ;;
+                port) listen_port=$arg ;;
+            esac
+            expect=''
+            continue
+        fi
+        case "$arg" in
+            --hostname) expect=host ;;
+            --hostname=*) listen_host=${arg#--hostname=} ;;
+            --port) expect=port ;;
+            --port=*) listen_port=${arg#--port=} ;;
+        esac
+    done
+    note "mode=managed; listening on $listen_host:$listen_port; running as $uid:$gid"
 fi
 
 uid_owner=$(getent passwd "$uid" | cut -d: -f1)
@@ -63,13 +96,29 @@ gosu opencode sh -eu -c 'umask 077; mkdir -p "$HOME/.config" "$HOME/.local/share
 # Seed the global agent instructions on first boot and refresh them only while
 # they are still the image-managed copy. Guidance text must never block startup.
 gosu opencode /usr/local/bin/opencode-seed-agents \
-    || printf 'OpenCode container: could not update the global agent instructions; continuing.\n' >&2
+    || note 'could not update the global agent instructions; continuing.'
 cd /workspace 2>/dev/null || cd /home/opencode || fail 'Neither /workspace nor /home/opencode is usable.'
-runtime_path="/opt/node/bin:/usr/local/bin:$PATH:$UV_TOOL_BIN_DIR"
+
+if [ "$is_serve" = yes ]; then
+    # Validate the persisted service configuration and keep its password in
+    # sync with OPENCODE_PASSWORD before the server starts. A failure here is
+    # fatal and says what to do about it.
+    gosu opencode /usr/bin/env "PATH=$runtime_path" /usr/local/bin/opencode-service-prepare \
+        || fail 'Managed service preparation failed; see the message above.'
+fi
+
 case "${OPENCODE_SKIP_TOOL_SYNC:-0}" in
     0) gosu opencode /usr/bin/env "PATH=$runtime_path" /usr/local/bin/devtool sync --if-changed \
-        || fail 'Tool restoration failed. Set OPENCODE_SKIP_TOOL_SYNC=1 to start in recovery mode.' ;;
-    1) printf '%s\n' 'OpenCode container: skipping manifest restoration (recovery mode).' >&2 ;;
+        || fail 'Tool restoration failed. Set OPENCODE_SKIP_TOOL_SYNC=1 to start in recovery mode.'
+       note 'tools: manifest verified (/home/opencode/.config/opencode-image/tools.json)' ;;
+    1) note 'tools: manifest skipped (recovery mode)' ;;
     *) fail 'OPENCODE_SKIP_TOOL_SYNC must be 0 or 1.' ;;
 esac
+
+# Keeps remote pairing honest: reports once whether an enabled tunnel came up.
+# Runs in the background, stays quiet when remote pairing is disabled, and can
+# never fail startup.
+if [ "$is_serve" = yes ]; then
+    gosu opencode /usr/bin/env "PATH=$runtime_path" /usr/local/bin/opencode-remote-probe "$@" &
+fi
 exec gosu opencode /usr/bin/env "PATH=$runtime_path" "$@"

@@ -39,6 +39,12 @@ If another OpenCode container already runs on this Unraid host, choose a distinc
    - On a home that has no `~/.config/opencode/AGENTS.md`, confirm the container log reports it was seeded and that `~/.config/opencode/AGENTS.md` plus `~/.config/opencode-image/agents.sha256` exist.
    - Open a session in a project that is not this image’s repository and ask how to make a newly installed tool survive recreation. The agent should answer with `devtool add`, and name the two persistent paths, without exploring this repository.
    - Edit the file, recreate, and confirm the edit is intact. Delete it, recreate, and confirm the image wording is seeded again.
+5. **Managed service and remote pairing:**
+   - On a home with no `~/.config/opencode/service.json`, start the container and confirm the log reports `mode=managed`, `password: set from OPENCODE_PASSWORD`, and `remote pairing: disabled`. Confirm `curl -u opencode:<password> http://<host>:<port>/api/info` returns 200 and the WebUI still answers.
+   - Recreate with the same password: confirm `password: unchanged`, and that a credential paired before the recreation still authenticates.
+   - Enable remote pairing with a one-shot container against the same two mounts and the same `PUID`/`PGID` — never inside the running container — then recreate. Confirm the log reports `remote tunnel: connected`, pair a browser or app, and confirm the same relay address still works after a restart and after a recreation without pairing again.
+   - Change the password deliberately: confirm the previously paired credential is rejected and the new password authenticates.
+   - Rehearse recovery: corrupt `~/.config/opencode/service.json` and confirm the container refuses to start with an actionable message; move the file aside and confirm a clean start; write garbage into `~/.local/state/opencode/service.json` and confirm startup is unaffected.
 
 ## 4. Record results
 

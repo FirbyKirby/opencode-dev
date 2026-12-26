@@ -57,6 +57,8 @@ COPY --from=downloads /out/node/ /opt/node/
 COPY --chmod=0755 scripts/entrypoint.sh /usr/local/bin/opencode-entrypoint
 COPY --chmod=0755 scripts/devtool.py /usr/local/bin/devtool
 COPY --chmod=0755 scripts/seed-agents.sh /usr/local/bin/opencode-seed-agents
+COPY --chmod=0755 scripts/service-prepare.sh /usr/local/bin/opencode-service-prepare
+COPY --chmod=0755 scripts/remote-probe.sh /usr/local/bin/opencode-remote-probe
 # Global agent instructions, seeded into the mounted home by the entrypoint.
 # This file is loaded into every session's context, so keep it small.
 COPY --chmod=0644 image/container-agents.md /usr/local/share/opencode-image/AGENTS.md
@@ -113,9 +115,13 @@ RUN set -eu; \
         printf 'Global agent instructions are %s bytes; they load into every session, so keep them under 1000.\n' "$size" >&2; \
         exit 1; \
     fi; \
-    printf 'global agent instructions: %s bytes\n' "$size"
+    printf 'global agent instructions: %s bytes\n' "$size"; \
+    scratch=$(mktemp -d); \
+    ( HOME="$scratch" opencode service get remote >/dev/null ) \
+        || { printf 'Managed service support is not available in this build.\n' >&2; exit 1; }; \
+    rm -rf "$scratch"
 
 WORKDIR /home/opencode
 EXPOSE 4096
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/opencode-entrypoint"]
-CMD ["opencode", "serve", "--hostname", "0.0.0.0", "--port", "4096"]
+CMD ["opencode", "serve", "--service", "--hostname", "0.0.0.0", "--port", "4096"]
