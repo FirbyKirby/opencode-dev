@@ -45,6 +45,7 @@ If another OpenCode container already runs on this Unraid host, choose a distinc
    - Enable remote pairing with `opencode service set remote true` in the container's terminal and confirm it reported a configuration update while the server kept running with the same process id. Restart the container, confirm the log reports `remote tunnel: connected`, pair a browser or app, then confirm the same relay address still works after another restart and after a recreated container, without pairing again.
    - Change the password deliberately: confirm the previously paired credential is rejected and the new password authenticates.
    - Rehearse recovery: corrupt `~/.config/opencode/service.json` and confirm the container refuses to start with an actionable message; move the file aside and confirm a clean start; write garbage into `~/.local/state/opencode/service.json` and confirm startup is unaffected.
+   - **Web terminal:** open a terminal for a project in the WebUI and confirm a shell starts. The app installs its terminal helper under `$XDG_CACHE_HOME/opencode/bin/opencode-pty/…`, which is container-local; a fresh install must work with no manual ownership fix. Confirm nothing under `/var/cache/opencode-image`, `/run/opencode-image` or `/var/tmp/opencode-image` belongs to another user.
 
 ## 4. Record results
 

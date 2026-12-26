@@ -13,7 +13,7 @@ Everything in this list lives under `/home/opencode`, the **Private OpenCode Hom
 | `~/.local/share/opentunnel/<profile>/` | Device identity for the tunnel (certificate, key, token, `tunnel.json`) | Pair again to create a new one |
 | `~/.local/share/opencode/` | Sessions and the database | Sessions are lost |
 
-Caches under `/var/cache/opencode-image`, `/run/opencode-image` and `/var/tmp/opencode-image` are container-local and disposable.
+Caches under `/var/cache/opencode-image`, `/run/opencode-image` and `/var/tmp/opencode-image` are container-local and disposable. The image ships nothing under them, and the entrypoint repairs their ownership at start when anything is not the runtime user — the app installs its versioned terminal helper there (`$XDG_CACHE_HOME/opencode/bin/opencode-pty/…`), so a fresh install can create it without help.
 
 ## The password
 
