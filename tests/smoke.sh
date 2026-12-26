@@ -27,12 +27,21 @@ run_fixture() {
 # When a server-phase check fails, report what the container was doing instead
 # of leaving a bare exit code. Managed mode never logs a password.
 fail_server() {
-    echo "Smoke check failed: $1" >&2
+    echo "Smoke check failed: $1 (phase: $phase)" >&2
     docker inspect --format 'container: status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} error={{.State.Error}}' \
         "$server" >&2 2>&1 || true
     docker logs --tail 30 "$server" 2>&1 \
         | sed -E 's/[A-Za-z0-9_.-]{20,}/<redacted>/g' | cut -c1-160 >&2 || true
 }
+
+# A check that is terminated by a signal leaves only an exit code, so record
+# which phase was running and what the container was doing at that moment.
+phase=startup
+on_signal() {
+    fail_server "terminated by a signal"
+    exit 143
+}
+trap on_signal TERM INT HUP
 
 if docker run --rm "$image" true > "$fixture/missing-mount" 2>&1; then
     echo 'Startup unexpectedly accepted a missing home mount.' >&2; exit 1
@@ -315,6 +324,7 @@ expect_denied() {
     case "$status" in 401|403) ;; *) echo "Unexpected unauthenticated status: $status" >&2; exit 1 ;; esac
 }
 
+phase='first readiness'
 wait_ready
 expect_denied
 expect_denied --user opencode:wrong-test-password
@@ -329,6 +339,7 @@ docker logs "$server" > "$fixture/server-first.log" 2>&1 \
     || { fail_server 'docker logs on first start'; exit 1; }
 expect_in 'the first start reports the mode' 'mode=managed' "$fixture/server-first.log"
 expect_in 'the first start stores the environment password' 'password: set from OPENCODE_PASSWORD' "$fixture/server-first.log"
+phase='sibling projects'
 for repo in first second; do
     directory="/workspace/$repo"
     request --fail --user "opencode:$password" --get --data-urlencode "location[directory]=$directory" \
@@ -363,6 +374,7 @@ check_paths() {
 check_paths || { fail_server 'path checks on first start'; exit 1; }
 
 # Use a PTY and require the TUI to enter its alternate screen and stay alive.
+phase='tui client'
 tui_status=0
 sleep 9 | TERM=xterm-256color timeout --kill-after=2s 8s script -qec \
     "docker exec -it --user $uid:$gid -e TERM=xterm-256color $server opencode --server http://127.0.0.1:4096 /workspace/first" \
@@ -377,18 +389,25 @@ fi
 # The TUI step kills its client on the host; an exec'd client can outlive that
 # kill inside the container. Report it, then clear it, so this phase measures
 # the container rather than a leftover client.
+phase='leftover clients'
 leftover_clients=$(docker exec "$server" sh -ec "ps -eo args | grep -c '[o]pencode --server'" || printf '0')
 if [ "${leftover_clients:-0}" != 0 ]; then
     echo "Note: clearing $leftover_clients client process(es) left by the TUI step." >&2
     docker exec "$server" sh -ec "pkill -f 'opencode --server'" || true
 fi
 
+phase='docker restart'
 docker restart "$server" >/dev/null || { fail_server 'docker restart'; exit 1; }
+phase='published port after restart'
 address=$(docker port "$server" 4096/tcp) || { fail_server 'published port after restart'; exit 1; }
+phase='readiness after restart'
 wait_ready || { fail_server 'readiness after restart'; exit 1; }
+phase='path checks after restart'
 check_paths || { fail_server 'path checks after restart'; exit 1; }
+phase='docker logs after restart'
 docker logs "$server" > "$fixture/server-restart.log" 2>&1 \
     || { fail_server 'docker logs after restart'; exit 1; }
+phase='password after restart'
 expect_in 'an unchanged restart keeps the password' 'password: unchanged' "$fixture/server-restart.log"
 if [ -e "$fixture/home/.cache" ]; then
     echo 'Smoke check failed: the home gained a cache directory.' >&2; exit 1
