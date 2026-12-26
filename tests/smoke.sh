@@ -76,10 +76,12 @@ fi
 stored_password_is "$fixture/managed-home" smoke-managed-password
 
 managed_config="$fixture/managed-home/.config/opencode/service.json"
-before=$(stat -c '%i:%Y' "$managed_config")
+# The container creates its configuration directories privately, so inspect
+# them with sudo like the other fixture checks do.
+before=$(sudo stat -c '%i:%Y' "$managed_config")
 dry_serve "$fixture/managed-home" "$fixture/managed-second" -e OPENCODE_PASSWORD=smoke-managed-password
 grep -q 'password: unchanged' "$fixture/managed-second"
-test "$(stat -c '%i:%Y' "$managed_config")" = "$before"
+test "$(sudo stat -c '%i:%Y' "$managed_config")" = "$before"
 
 dry_serve "$fixture/managed-home" "$fixture/managed-third" -e OPENCODE_PASSWORD=smoke-managed-rotated
 grep -q 'password: replaced from OPENCODE_PASSWORD (paired clients must sign in again)' "$fixture/managed-third"
