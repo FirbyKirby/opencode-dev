@@ -1,6 +1,6 @@
 # OpenCode on Debian — implementation plan
 
-> This plan records the agreed scope and design. Implementation and acceptance testing have not started. Items marked for validation are not claims about a working image.
+> This plan records the agreed scope and design. The image is implemented, published and acceptance-tested; items phrased here as "to be validated" are covered by CI and by [docs/ACCEPTANCE.md](ACCEPTANCE.md). Decisions made after the first draft — the managed service, the CLI shim, and container-local ownership — are recorded below and in [docs/SERVICE.md](SERVICE.md).
 
 ## 1. Scope
 
@@ -148,3 +148,13 @@ Before the first public stable release, install the XML through Unraid’s Docke
 4. **Release:** finish automated upstream tracking and tested GHCR promotion as described in the Releases section; ship installation, backup, and recovery instructions. Community Applications submission is optional and separate.
 
 Before publishing, settle the Debian release and official tool sources, GitHub/GHCR names, the upstream polling schedule, and the repository license. These choices do not reopen the decisions on scope, Docker, or the required mounts.
+
+## 8. Acceptance recorded
+
+Validated on the maintainer's Unraid host, against candidates and the resulting releases:
+
+- The server runs as the managed service; the stored service password is reconciled with `OPENCODE_PASSWORD` at every start, and pairings survive an unchanged password and are revoked by a real change.
+- Mutating service commands inside a running container cannot stop it: `start`, `stop` and `restart` are refused with an explanation, `set` and `unset` write configuration only, and the server keeps its process and state.
+- Remote pairing: enabling, restarting, and the startup probe reporting a connected tunnel that still rejects unauthenticated requests; the relay address is unchanged across a restart and a recreated container, and paired desktop and mobile clients reconnect without pairing again.
+- Container-local directories ship no build-time state and are owned by the runtime user, so the app installs its WebUI terminal helper on a fresh install.
+- Sessions, Git/`gh`/SSH credentials, the tool manifest, and the seeded agent instructions survive recreation.

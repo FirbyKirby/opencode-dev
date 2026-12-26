@@ -53,7 +53,7 @@ OpenCode container: service configuration updated (key: remote). The running ser
 OpenCode container: not restarting the server - it is this container's main process. Restart the container with your container runtime (docker restart <container>); that also applies any configuration changes.
 ```
 
-Changes made with `set`/`unset` apply the next time the container starts, so **restart the container** (`docker restart <container>`); recreate it only when its image or environment also changes. A command that fails upstream — an invalid key, an unreachable relay while provisioning — reports the failure, writes nothing, and exits non-zero.
+Changes made with `set`/`unset` apply the next time the container starts, so **restart the container** (`docker restart <container>`); recreate it only when its image or environment also changes. A command that fails upstream — an invalid key, an unreachable relay while provisioning — reports the failure, writes nothing, and exits non-zero. Calling the CLI by its absolute path (`/usr/local/bin/opencode`) bypasses the shim; nothing in the image does that.
 
 ## Changing configuration
 
@@ -74,6 +74,7 @@ Every line is prefixed `OpenCode container:` and contains no password, route, ho
 | --- | --- |
 | `mode=managed; listening on <host>:<port>; running as <uid>:<gid>` | Which mode, address and identity the server uses |
 | `service state: cleared runtime state left by a previous container instance` | A stale state file was removed before anything could act on it |
+| `state directories: repaired ownership of <dir>` | Something under a container-local directory was not the runtime user's and was corrected |
 | `service configuration: reused \| created \| none stored; OpenCode creates …` | Whether a persisted configuration existed |
 | `password: …` | Which of the rules above applied |
 | `remote pairing: disabled \| enabled, tunnel identity present \| enabled, no tunnel identity yet (run "opencode pair --remote")` | Persisted pairing state |
@@ -100,7 +101,7 @@ Remote access is off by default and stays that way until you enable it:
 
    Open that link in a browser, or paste it into the app's server-address field. Links work once and expire after five minutes.
 
-A device keeps one tunnel on the relay that created it, so the relay address stays the same across a restart or a recreated container, and paired clients reconnect without pairing again. To move to a different relay, delete the tunnel with the OpenTunnel CLI first, then enable pairing again.
+A device keeps one tunnel on the relay that created it, so the relay address stays the same across a restart or a recreated container, and paired clients reconnect without pairing again. To move to a different relay, delete the tunnel with the OpenTunnel CLI first, then enable pairing again. `opencode pair --remote` works as well: it enables remote access itself the first time, asking for confirmation (`--yes` without an interactive terminal), and whatever it changes takes effect the next time the container starts.
 
 ## When the service configuration is unusable
 
@@ -108,3 +109,9 @@ Startup validates `~/.config/opencode/service.json` with OpenCode's own parser a
 
 1. Move the file aside (or delete it).
 2. Recreate the container. The file is regenerated, and the password comes from `OPENCODE_PASSWORD` when that variable is set.
+
+## Troubleshooting
+
+- **The web terminal fails with `EACCES … opencode-pty`:** the image predates the ownership fix. As a stopgap run `chown -R <uid>:<gid> /var/cache/opencode-image/opencode`; a recreate discards that, so move to a newer image.
+- **The tunnel is not connected:** look for `remote pairing: …` and `remote tunnel: …` in the log, and re-run `opencode-remote-probe` at any time.
+- **A change does not seem to apply:** configuration changes take effect the next time the container starts; restart the container, and recreate it if its image or environment also changed.

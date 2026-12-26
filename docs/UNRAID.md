@@ -1,6 +1,6 @@
 # Installing OpenCode on Unraid
 
-The [Docker template](../unraid/opencode.xml) is designed for a standalone OpenCode installation. The GHCR image in the template is the planned release address; it is not a published image yet. For acceptance testing, use a separately approved candidate image reference and dedicated test folders. Do not change a working installation to try the candidate.
+The [Docker template](../unraid/opencode.xml) is designed for a standalone OpenCode installation. Images are published to GHCR as immutable `<upstream>-rN` tags with moving `<upstream>` and `latest` aliases, plus `-rcN` candidates for testing same-version image changes (see [Releasing](RELEASING.md)). Pin a tested revision if you prefer to control updates, and use dedicated folders when testing a candidate. Do not change a working installation to try a candidate.
 
 ## Install without Community Applications
 
@@ -21,7 +21,7 @@ The container runs OpenCode's **managed service**, so you need no extra argument
 - how `OPENCODE_PASSWORD` and the stored service password are reconciled;
 - why `opencode service set …` writes configuration only and never affects the running server, why `start`/`stop`/`restart` are refused with an explanation, and why you restart the container to apply a change (recreate it when its image or environment changes);
 - minting pairing links for the apps;
-- what to do when the service configuration becomes unusable.
+- what to do when the service configuration becomes unusable, and why an image older than the ownership fix cannot open a WebUI terminal (`EACCES … opencode-pty`).
 
 ## Adding projects to the workspace
 

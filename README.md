@@ -8,9 +8,10 @@ development agent needs, while keeping the persistent setup simple and secure.
 ![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)
 ![Build](https://github.com/FirbyKirby/opencode-dev/actions/workflows/build-test.yml/badge.svg)
 
-> **Status:** Phases 1–3 complete and accepted on Unraid (7.4.1). Phase 4
-> release automation is in progress. See [docs/PLAN.md](docs/PLAN.md) for the
-> roadmap and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for the release checklist.
+> **Status:** Published to GHCR as immutable `<upstream>-rN` tags with moving
+> `<upstream>` and `latest` aliases, and accepted on Unraid (7.4.1). Release
+> automation is in place: see [docs/RELEASING.md](docs/RELEASING.md) for the
+> convention and [docs/ACCEPTANCE.md](docs/ACCEPTANCE.md) for the checklist.
 
 ## Features
 
@@ -43,6 +44,9 @@ development agent needs, while keeping the persistent setup simple and secure.
   write-only and apply when the container is restarted; commands that would
   stop the running server are refused with an explanation.
   See [docs/SERVICE.md](docs/SERVICE.md).
+- The WebUI terminal works on a fresh install: the image ships no build-time
+  state under the container-local cache, runtime and temporary directories, and
+  startup repairs their ownership when anything under them is off.
 - Honors the `TZ` environment variable (timezone-data is bundled); Unraid's
   template exposes a **Timezone** field, and the default is UTC.
 - A validated Unraid Docker template (`unraid/opencode.xml`) built around
@@ -56,7 +60,7 @@ development agent needs, while keeping the persistent setup simple and secure.
 - Docker or another OCI-compatible runtime.
 - Git SSH or GitHub CLI access for private repositories.
 
-## Quick start (once an image is published)
+## Quick start
 
 ```bash
 mkdir -p /mnt/user/appdata/opencode /mnt/user/home/opencode
@@ -73,6 +77,13 @@ Sign in at `http://<host>:4096` with username `opencode` and the password you
 chose. On Unraid, install `unraid/opencode.xml` via the Docker UI and follow
 [docs/UNRAID.md](docs/UNRAID.md). `latest` is a moving tag; pin an exact
 revision in production to control updates.
+
+The container runs OpenCode's managed service with no extra arguments. To pair
+the desktop or mobile apps remotely, run `opencode service set remote true` in a
+container terminal and restart the container; the startup log then reports
+whether the tunnel connected, and `opencode pair` prints the one-time links.
+The WebUI terminal works out of the box. See
+[docs/SERVICE.md](docs/SERVICE.md).
 
 ## Two required mounts
 
@@ -124,8 +135,8 @@ recovery mode.
 
 CI on GitHub-hosted runners builds the `linux/amd64` image and runs:
 
-- smoke tests (startup, authentication, required mounts, tool parity);
-- persistence and recipe restoration tests;
+- smoke tests (startup, authentication, managed service, container-local ownership, required mounts, tool parity);
+- persistence, recipe restoration, and pairing continuity tests;
 - native builds, Python C extension, `uv`/`uvx`, `node-gyp`, sibling projects,
   and backup/rollback continuity.
 
