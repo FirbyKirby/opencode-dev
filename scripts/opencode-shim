@@ -1,0 +1,60 @@
+#!/bin/sh
+# Front for the OpenCode CLI that keeps mutating service commands from acting
+# on the running server.
+#
+# Upstream's `service set|unset|start|stop|restart` signals the pid recorded in
+# the service state before it applies a change. In this image that pid is the
+# container's main process, so those commands must never see it:
+#
+#   set, unset              run against an empty, container-local state
+#                           directory, so they write configuration only and
+#                           cannot signal anything
+#   start, stop, restart    are not run at all; the container is started
+#                           and restarted from outside
+#
+# Every other invocation is passed through untouched.
+set -eu
+
+real=/usr/local/bin/opencode
+prefix='OpenCode container: '
+
+if [ "${1:-}" = service ]; then
+    case "${2:-}" in
+        set|unset)
+            key=${3:-unknown}
+            # A fresh directory per invocation: nothing to signal, and the real
+            # service state is neither read nor written. Fall back to a
+            # temporary location when the container runtime directory is not
+            # available, so a bare environment still works.
+            base=${XDG_RUNTIME_DIR:-}
+            [ -n "$base" ] && [ -d "$base" ] || base=${TMPDIR:-/tmp}
+            state=$(mktemp -d "${base%/}/service-state.XXXXXX" 2>/dev/null) || {
+                printf '%scould not create a scratch state directory under %s; nothing was stopped or restarted.\n' "$prefix" "$base" >&2
+                exit 1
+            }
+            status=0
+            XDG_STATE_HOME="$state" "$real" "$@" || status=$?
+            rm -rf "$state"
+            if [ "$status" -ne 0 ]; then
+                printf '%sthe service command failed; nothing was stopped or restarted.\n' "$prefix" >&2
+                exit "$status"
+            fi
+            printf '%sservice configuration updated (key: %s). The running server was not touched and nothing was stopped or restarted; the change takes effect the next time the container starts, so restart the container to apply it (docker restart <container>).\n' "$prefix" "$key" >&2
+            exit 0
+            ;;
+        start)
+            printf '%snothing to start - the managed server is this container'"'"'s main process and is already running. If the container is stopped, start it with your container runtime (docker start <container>).\n' "$prefix" >&2
+            exit 1
+            ;;
+        stop)
+            printf '%snot stopping the server - it is this container'"'"'s main process, so stopping it here would stop the container. Stop the container with your container runtime instead (docker stop <container>).\n' "$prefix" >&2
+            exit 1
+            ;;
+        restart)
+            printf '%snot restarting the server - it is this container'"'"'s main process. Restart the container with your container runtime (docker restart <container>); that also applies any configuration changes.\n' "$prefix" >&2
+            exit 1
+            ;;
+    esac
+fi
+
+exec "$real" "$@"

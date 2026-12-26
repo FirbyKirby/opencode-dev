@@ -19,7 +19,7 @@ If startup reports a bad tool manifest, add a temporary Unraid variable `OPENCOD
 The container runs OpenCode's **managed service**, so you need no extra arguments and no template change: that mode is what the desktop and mobile apps pair with, and what keeps a remote pairing tunnel connected across restarts and recreation. Startup logs one `OpenCode container:` line each for mode, password source, remote-pairing state, tools, and — when pairing is enabled — whether the tunnel is really reachable. [Managed service, authentication, and remote pairing](SERVICE.md) is the full reference, including:
 
 - how `OPENCODE_PASSWORD` and the stored service password are reconciled;
-- why `opencode service set …` writes configuration only and never affects the running server, and why you recreate the container to apply a change;
+- why `opencode service set …` writes configuration only and never affects the running server, why `start`/`stop`/`restart` are refused with an explanation, and why you restart the container to apply a change (recreate it when its image or environment changes);
 - minting pairing links for the apps;
 - what to do when the service configuration becomes unusable.
 

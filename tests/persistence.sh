@@ -7,6 +7,7 @@ container=
 cleanup() {
     if [ -n "$container" ]; then docker rm -f "$container" >/dev/null || true; fi
     if [ -n "${managed_container:-}" ]; then docker rm -f "$managed_container" >/dev/null || true; fi
+    if [ -n "${incident_container:-}" ]; then docker rm -f "$incident_container" >/dev/null || true; fi
     sudo rm -rf -- "$fixture"
 }
 trap cleanup EXIT
@@ -285,3 +286,91 @@ test "$(managed_status pairing-two)" = 200
 docker logs "$managed_container" 2>&1 | grep -q 'paired clients must sign in again'
 stop_managed_fixture
 echo 'Managed service password synchronisation and pairing continuity passed.'
+
+# A mutating service command inside a *running* server container must not touch
+# that server. The CLI is fronted by a shim that hands those commands an empty
+# state directory, so there is no recorded pid for them to signal. This is the
+# command that used to stop the container. Every check reports what it saw.
+expect_eq() {  # expect_eq <label> <actual> <expected>
+    if [ "$2" != "$3" ]; then
+        echo "Persistence check failed: $1 (expected '$3', got '$2')" >&2
+        echo "  container state: $(docker inspect --format '{{.State.Status}} exit={{.State.ExitCode}}' "$incident_container" 2>&1 | head -1)" >&2
+        exit 1
+    fi
+}
+in_container() {  # in_container <shell command>
+    docker exec --user "$uid:$gid" "$incident_container" sh -ec "$1"
+}
+incident_status() {  # incident_status <password>  (no shell, so no quoting to get wrong)
+    docker exec --user "$uid:$gid" "$incident_container" \
+        curl -s -o /dev/null -w '%{http_code}' --max-time 3 -u "opencode:$1" http://127.0.0.1:4096/api/info
+}
+incident_home="$fixture/incident-home"; incident_ws="$fixture/incident-ws"
+mkdir -m 0700 "$incident_home" "$incident_ws"
+incident_container=$(docker run -d -e "PUID=$uid" -e "PGID=$gid" -e OPENCODE_SKIP_TOOL_SYNC=1 \
+    -e OPENCODE_PASSWORD=incident-one \
+    --mount "type=bind,src=$incident_home,dst=/home/opencode" \
+    --mount "type=bind,src=$incident_ws,dst=/workspace" "$image") \
+    || { echo 'Persistence check failed: the incident fixture container did not start.' >&2; exit 1; }
+ready=no
+for attempt in $(seq 1 60); do
+    if [ "$(incident_status incident-one)" = 200 ]; then ready=yes; break; fi
+    sleep 1
+done
+[ "$ready" = yes ] || { echo 'Persistence check failed: the incident fixture server never answered.' >&2
+    docker logs --tail 20 "$incident_container" >&2 2>&1 || true; exit 1; }
+# The server writes its state as it starts; read it once it exists.
+state_seen=no
+for attempt in $(seq 1 20); do
+    if [ "$(in_container 'test -f /home/opencode/.local/state/opencode/service.json && echo yes || echo no')" = yes ]; then
+        state_seen=yes; break
+    fi
+    sleep 1
+done
+[ "$state_seen" = yes ] || { echo 'Persistence check failed: the incident fixture never wrote service state.' >&2; exit 1; }
+before_state=$(in_container 'sha256sum < /home/opencode/.local/state/opencode/service.json')
+before_pid=$(in_container 'jq -r .pid /home/opencode/.local/state/opencode/service.json')
+
+echo 'smoke: incident fixture ready, running a mutating service command' >&2
+status=0
+set_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service set password incident-two 2>&1) || status=$?
+if [ "$status" != 0 ]; then
+    echo "Persistence check failed: service set exited $status; its output was: $set_output" >&2
+    exit 1
+fi
+case "$set_output" in
+    *'service configuration updated (key: password)'*) ;;
+    *) echo "Persistence check failed: service set did not explain itself: $set_output" >&2; exit 1 ;;
+esac
+case "$set_output" in
+    *'restart the container to apply it'*) ;;
+    *) echo "Persistence check failed: service set did not say how to apply the change: $set_output" >&2; exit 1 ;;
+esac
+expect_eq 'stored configuration password' \
+    "$(in_container 'jq -r .password /home/opencode/.config/opencode/service.json')" incident-two
+expect_eq 'running server still accepts the previous password' "$(incident_status incident-one)" 200
+expect_eq 'new password is not in force until restart' "$(incident_status incident-two)" 401
+
+for refused in start stop restart; do
+    status=0
+    refuse_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service "$refused" 2>&1) || status=$?
+    if [ "$status" != 1 ]; then
+        echo "Persistence check failed: service $refused exited $status (expected 1); its output was: $refuse_output" >&2
+        exit 1
+    fi
+    case "$refuse_output" in
+        'OpenCode container:'*) ;;
+        *) echo "Persistence check failed: service $refused did not explain itself: $refuse_output" >&2; exit 1 ;;
+    esac
+    expect_eq "server alive after service $refused" "$(incident_status incident-one)" 200
+done
+
+read_output=$(docker exec --user "$uid:$gid" "$incident_container" opencode service get remote 2>&1) || true
+case "$read_output" in
+    'OpenCode container:'*) echo 'Persistence check failed: a read-only service command was intercepted.' >&2; exit 1 ;;
+esac
+expect_eq 'live service state unchanged' "$(in_container 'sha256sum < /home/opencode/.local/state/opencode/service.json')" "$before_state"
+expect_eq 'server process unchanged' "$(in_container 'jq -r .pid /home/opencode/.local/state/opencode/service.json')" "$before_pid"
+docker rm -f "$incident_container" >/dev/null || true
+incident_container=
+echo 'Mutating service commands inside a running server no longer affect it.'

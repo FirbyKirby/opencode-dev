@@ -27,32 +27,44 @@ OpenCode's managed mode ignores `OPENCODE_PASSWORD`; it authenticates with the p
 | Unset, one stored | Kept | `password: using the stored service password (OPENCODE_PASSWORD is not set)` |
 | Unset, nothing stored | OpenCode generates one | `password: OpenCode will generate one; read it in …` |
 
-Authentication itself is unchanged: HTTP Basic, username `opencode`, plus that password — so a reverse proxy such as Authentik forward auth keeps working with no change. Because the Unraid template keeps **Server Password** required, the password is the one you set there. Rotating it deliberately signs every paired client out, so change it only when you intend to.
+Authentication itself is unchanged: HTTP Basic, username `opencode`, plus that password — so a reverse proxy such as Authentik forward auth keeps working with no change. The shipped template keeps its password field required, so in practice the password is the one you set there; any deployment that sets `OPENCODE_PASSWORD` gets the same behaviour. Rotating it deliberately signs every paired client out, so change it only when you intend to.
 
-## Service state
+## Service state, and how service commands behave
 
-OpenCode records the running service in `~/.local/state/opencode/service.json`, and its mutating service commands (`set`, `unset`, `stop`, `restart`) **signal the pid recorded there** to stop "the server" before applying a change. In a container that is dangerous twice over:
-
-- after a recreation the recorded pid belongs to the *previous* container, so it can be an unrelated process — including the command itself;
-- the running server is this container's main process, so stopping it stops the container.
+OpenCode records the running service in `~/.local/state/opencode/service.json`, and its mutating service commands (`set`, `unset`, `start`, `stop`, `restart`) **signal the pid recorded there** to stop "the server" before applying a change. In this image that pid is the container's main process, so an unshielded command stops the container; after a recreation the recorded pid belongs to a previous container and can be an unrelated process.
 
 The image therefore:
 
-1. **removes that state file on every server start** (`service state: cleared runtime state left by a previous container instance`), unless a start has just rewritten it;
-2. runs `opencode service set|unset|stop|restart` against an **empty state directory**, so those commands write configuration only and can never signal a pid (`service: '<command>' writes configuration only and cannot affect the running server; recreate the container to apply it`).
+1. **removes that state file on every server start** (`service state: cleared runtime state left by a previous container instance`);
+2. **fronts the CLI with a shim**, first on `PATH`, that gives those commands an empty state directory — so there is no pid to signal and the running service's state is never read or written.
 
-Read-only commands (`service get …`, `service status`) still inspect the real state. To stop or restart the server, recreate the container.
+| Command | What it does here | Exit |
+| --- | --- | --- |
+| `opencode service set <key> …`, `opencode service unset <key>` | Writes `~/.config/opencode/service.json`. The running server is untouched and nothing is stopped or restarted | Upstream's (0 on success) |
+| `opencode service start` | Refused: nothing to start — the server is the container's main process and is already running | 1 |
+| `opencode service stop` | Refused: stopping it here would stop the container | 1 |
+| `opencode service restart` | Refused: restart the container from outside | 1 |
+| Everything else (`get`, `status`, `pair`, `serve`, …) | Passed through unchanged | Upstream's |
+
+Each intercepted command prints one `OpenCode container:` line saying what happened and how to apply it, for example:
+
+```text
+OpenCode container: service configuration updated (key: remote). The running server was not touched and nothing was stopped or restarted; the change takes effect the next time the container starts, so restart the container to apply it (docker restart <container>).
+OpenCode container: not restarting the server - it is this container's main process. Restart the container with your container runtime (docker restart <container>); that also applies any configuration changes.
+```
+
+Changes made with `set`/`unset` apply the next time the container starts, so **restart the container** (`docker restart <container>`); recreate it only when its image or environment also changes. A command that fails upstream — an invalid key, an unreachable relay while provisioning — reports the failure, writes nothing, and exits non-zero.
 
 ## Changing configuration
 
-Run the change in the container's terminal, then recreate:
+Run the change from anywhere (a terminal in the container, an agent, or a one-shot container) and then restart the container:
 
 ```sh
 opencode service set remote true     # enable pairing (also false to disable)
 opencode service set env OPENTUNNEL_API https://relay.example.com   # private relay
 ```
 
-The command writes `~/.config/opencode/service.json` and exits; the running server is untouched. **Recreate the container to apply it** — the next start reads the configuration, and the probe reports what happened.
+The command writes the configuration and exits; the running server is untouched. **Restart the container to apply it** — the next start reads the configuration, and the probe reports what happened.
 
 ## Startup log lines
 
@@ -75,8 +87,8 @@ The tunnel lines come from a one-shot probe that starts automatically when remot
 
 Remote access is off by default and stays that way until you enable it:
 
-1. In the container's terminal, run `opencode service set remote true`. It provisions the device identity on the relay (the first time) and writes the configuration; if provisioning fails — an unreachable relay, for example — it reports the failure and writes nothing.
-2. Recreate the container. The log should report `remote pairing: enabled, tunnel identity present` and then `remote tunnel: connected …`.
+1. Run `opencode service set remote true`, from a terminal inside the container or anywhere else. It provisions the device identity on the relay (the first time) and writes the configuration without touching the running server; if provisioning fails — an unreachable relay, for example — it reports the failure and writes nothing.
+2. Restart the container (`docker restart <container>`). The log should report `remote pairing: enabled, tunnel identity present` and then `remote tunnel: connected …`.
 3. Mint a link for the desktop or mobile app from a terminal **inside the running container** — `opencode pair` is safe and leaves the server running. For a link that works through the relay, ask the server itself (this is the same exchange the apps perform and it changes nothing):
 
    ```sh
@@ -88,7 +100,7 @@ Remote access is off by default and stays that way until you enable it:
 
    Open that link in a browser, or paste it into the app's server-address field. Links work once and expire after five minutes.
 
-A device keeps one tunnel on the relay that created it, so the relay address stays the same across restarts and recreation, and paired clients reconnect without pairing again. To move to a different relay, delete the tunnel with the OpenTunnel CLI first, then enable pairing again.
+A device keeps one tunnel on the relay that created it, so the relay address stays the same across a restart or a recreated container, and paired clients reconnect without pairing again. To move to a different relay, delete the tunnel with the OpenTunnel CLI first, then enable pairing again.
 
 ## When the service configuration is unusable
 

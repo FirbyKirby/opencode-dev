@@ -10,7 +10,8 @@ umask 077
 say() { printf 'OpenCode container: %s\n' "$*" >&2; }
 die() { say "$*"; exit 1; }
 
-opencode=/usr/local/bin/opencode
+# Through the shim: its `service set` writes configuration without touching any pid.
+opencode=/opt/opencode-image/bin/opencode
 config=$HOME/.config/opencode/service.json
 identity_dir=$HOME/.local/share/opentunnel
 tunnel_hint='Move it aside or delete it and recreate the container; OpenCode regenerates the file and takes the password from OPENCODE_PASSWORD when that variable is set.'
