@@ -39,16 +39,6 @@ if docker run --rm -e "PUID=$uid" -e "PGID=$gid" \
     echo 'Startup unexpectedly accepted a read-only workspace.' >&2; exit 1
 fi
 grep -q '/workspace is not writable' "$fixture/readonly-workspace"
-# The image serves the managed service only; the stdio transport is refused.
-if run_fixture opencode serve --stdio > "$fixture/stdio-transport" 2>&1; then
-    echo 'Startup unexpectedly accepted the stdio transport.' >&2; exit 1
-fi
-expect_in 'the stdio transport is refused' 'stdio transport is not supported' "$fixture/stdio-transport"
-
-# Managed service startup: status lines, password synchronisation, argument
-# rewriting, and unusable configurations. `serve --help` reaches the same
-# entrypoint path without binding a port, and no fixture opens a tunnel.
-# Every check here fails with what it looked for and a redacted excerpt.
 excerpt() {
     printf '  --- %s ---\n' "$1" >&2
     sed -n '1,25p' "$1" | sed -E 's/[A-Za-z0-9_.-]{20,}/<redacted>/g' | cut -c1-160 >&2
@@ -67,6 +57,16 @@ expect_absent() {  # expect_absent <label> <pattern> <file>
         exit 1
     fi
 }
+# The image serves the managed service only; the stdio transport is refused.
+if run_fixture opencode serve --stdio > "$fixture/stdio-transport" 2>&1; then
+    echo 'Startup unexpectedly accepted the stdio transport.' >&2; exit 1
+fi
+expect_in 'the stdio transport is refused' 'stdio transport is not supported' "$fixture/stdio-transport"
+
+# Managed service startup: status lines, password synchronisation, argument
+# rewriting, and unusable configurations. `serve --help` reaches the same
+# entrypoint path without binding a port, and no fixture opens a tunnel.
+# Every check here fails with what it looked for and a redacted excerpt.
 run_dry_serve() {  # run_dry_serve <home> <output> [docker env args...]
     dry_home=$1 dry_output=$2
     shift 2
